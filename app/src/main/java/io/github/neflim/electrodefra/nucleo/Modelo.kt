@@ -1,0 +1,432 @@
+package io.github.neflim.electrodefra.nucleo
+
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+// Qué se guarda y cómo se cuenta. No sabe nada de Android, así se puede probar en la PC.
+// Las medidas van en metros; x crece hacia la derecha e y hacia abajo.
+
+/** Error pensado para mostrárselo tal cual a la persona. */
+class Aviso(mensaje: String) : Exception(mensaje)
+
+/** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
+const val CANTIDAD_COLORES = 8
+
+/** Límite de bocas con el que arranca cada circuito nuevo. Se puede cambiar en cada uno. */
+const val LIMITE_INICIAL = 15
+
+/** Lo más chico que puede ser un ambiente, de cada lado. */
+const val LADO_MINIMO = 0.5
+
+/** Lo más grande, para que un número mal escrito no deje un plano gigante. */
+const val LADO_MAXIMO = 100.0
+
+/**
+ * Una clase de punto: toma, luz, térmica… Cada una con su color y una letra,
+ * porque con el sol en la pantalla los colores solos se confunden.
+ * [cuenta] dice si suma para el límite de bocas del circuito.
+ */
+data class TipoPunto(val id: Long, val nombre: String, val letra: String, val color: Int, val cuenta: Boolean)
+
+/** Un rectángulo del plano: un ambiente o un sector de la casa. */
+data class Ambiente(
+    val id: Long,
+    val nombre: String,
+    val x: Double,
+    val y: Double,
+    val ancho: Double,
+    val alto: Double,
+    /** El circuito que toman los puntos de adentro, salvo que se les elija otro. */
+    val circuito: Long? = null,
+) {
+    val superficie: Double get() = ancho * alto
+
+    /** Si [otro] queda entero adentro de este. */
+    fun rodea(otro: Ambiente): Boolean = contiene(otro.x, otro.y) && contiene(otro.x + otro.ancho, otro.y + otro.alto)
+
+    fun contiene(px: Double, py: Double): Boolean =
+        px >= x - BORDE && px <= x + ancho + BORDE && py >= y - BORDE && py <= y + alto + BORDE
+
+    private companion object {
+        /** Un punto justo sobre la pared cuenta para el ambiente. */
+        const val BORDE = 0.001
+    }
+}
+
+/** Un circuito del tablero, con su térmica, y cuántas bocas admite. */
+data class Circuito(val id: Long, val nombre: String, val color: Int, val limite: Int)
+
+/** Una boca, una térmica, una llave… puesta en el plano. */
+data class Punto(
+    val id: Long,
+    val tipo: Long,
+    val x: Double,
+    val y: Double,
+    /** `null`: el del ambiente donde está. */
+    val circuito: Long? = null,
+    val nota: String = "",
+)
+
+/** Cómo está un circuito: cuántas bocas lleva contra su límite. */
+data class EstadoCircuito(
+    val circuito: Circuito,
+    val bocas: Int,
+    /** Cuántos puntos de cada tipo tiene (también los que no cuentan, como las llaves). */
+    val porTipo: Map<Long, Int>,
+    /** Los ambientes donde tiene puntos o que lo tienen asignado. */
+    val ambientes: List<String>,
+) {
+    val libres: Int get() = circuito.limite - bocas
+    val pasado: Boolean get() = bocas > circuito.limite
+    val lleno: Boolean get() = bocas == circuito.limite
+}
+
+/** Lo que hay en un ambiente. `ambiente` en `null` es lo que quedó fuera de todos. */
+data class ResumenAmbiente(val ambiente: Ambiente?, val porTipo: Map<Long, Int>) {
+    val total: Int get() = porTipo.values.sum()
+}
+
+/** Una casa o un trabajo. */
+data class Obra(
+    val id: Long,
+    val nombre: String,
+    val direccion: String = "",
+    val creada: LocalDate,
+    val ambientes: List<Ambiente> = emptyList(),
+    val circuitos: List<Circuito> = emptyList(),
+    val puntos: List<Punto> = emptyList(),
+) {
+    fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
+    fun circuito(id: Long?): Circuito? = circuitos.firstOrNull { it.id == id }
+    fun punto(id: Long): Punto? = puntos.firstOrNull { it.id == id }
+
+    /** Los ambientes que tienen adentro ese lugar, del más chico al más grande. */
+    fun ambientesEn(x: Double, y: Double): List<Ambiente> =
+        ambientes.filter { it.contiene(x, y) }.sortedBy { it.superficie }
+
+    /**
+     * El ambiente de un lugar. Si hay uno adentro de otro (la cocina dentro del
+     * sector 2), es el más chico.
+     */
+    fun ambienteEn(x: Double, y: Double): Ambiente? = ambientesEn(x, y).firstOrNull()
+
+    /**
+     * El circuito de un punto: el que se le eligió, o el del ambiente donde está.
+     * Si ese ambiente no tiene, se busca en el que lo contiene (la cocina sin
+     * circuito propio toma el del sector 2).
+     */
+    fun circuitoDe(p: Punto): Long? {
+        if (p.circuito != null && circuito(p.circuito) != null) return p.circuito
+        return ambienteEn(p.x, p.y)?.let { circuitoDeAmbiente(it) }
+    }
+
+    /**
+     * El circuito de un ambiente: el suyo, o el del que lo contiene (la cocina
+     * dentro del sector 2). `null` si no tiene ninguno.
+     */
+    fun circuitoDeAmbiente(a: Ambiente): Long? {
+        if (a.circuito != null && circuito(a.circuito) != null) return a.circuito
+        return contenedores(a).firstNotNullOfOrNull { c -> c.circuito?.takeIf { circuito(it) != null } }
+    }
+
+    /** Los ambientes que tienen adentro a este, del más chico al más grande. */
+    fun contenedores(a: Ambiente): List<Ambiente> =
+        ambientes.filter { it.id != a.id && it.superficie >= a.superficie && it.rodea(a) }.sortedBy { it.superficie }
+
+    /**
+     * Lo que se lleva un ambiente cuando se lo arrastra: los puntos que tiene
+     * adentro y los ambientes más chicos que están enteros adentro suyo.
+     */
+    fun contenidoDe(a: Ambiente): Pair<Set<Long>, Set<Long>> {
+        val puntosAdentro = puntos.filter { a.contiene(it.x, it.y) }.map { it.id }.toSet()
+        val ambientesAdentro = ambientes.filter { it.id != a.id && it.superficie < a.superficie && a.rodea(it) }.map { it.id }.toSet()
+        return puntosAdentro to ambientesAdentro
+    }
+
+    /** Si el circuito del punto viene del ambiente y no se le eligió a mano. */
+    fun heredaCircuito(p: Punto): Boolean = p.circuito == null || circuito(p.circuito) == null
+
+    fun estados(tipos: List<TipoPunto>): List<EstadoCircuito> {
+        val cuentan = tipos.filter { it.cuenta }.map { it.id }.toSet()
+        val deCadaUno = puntos.groupBy { circuitoDe(it) }
+        return circuitos.map { c ->
+            val suyos = deCadaUno[c.id].orEmpty()
+            val nombres = (
+                ambientes.filter { it.circuito == c.id } +
+                    suyos.mapNotNull { ambienteEn(it.x, it.y) }
+                ).distinctBy { it.id }.map { it.nombre }
+            EstadoCircuito(
+                circuito = c,
+                bocas = suyos.count { it.tipo in cuentan },
+                porTipo = suyos.groupingBy { it.tipo }.eachCount(),
+                ambientes = nombres,
+            )
+        }
+    }
+
+    /** Los puntos que suman bocas pero no tienen ningún circuito. */
+    fun sinCircuito(tipos: List<TipoPunto>): List<Punto> {
+        val cuentan = tipos.filter { it.cuenta }.map { it.id }.toSet()
+        return puntos.filter { it.tipo in cuentan && circuitoDe(it) == null }
+    }
+
+    /** Cuántos circuitos se pasaron del límite. */
+    fun pasados(tipos: List<TipoPunto>): Int = estados(tipos).count { it.pasado }
+
+    /** Lo que hay en cada ambiente, más lo que quedó afuera (si hay algo). */
+    fun resumenPorAmbiente(): List<ResumenAmbiente> {
+        val dondeEsta = puntos.groupBy { ambienteEn(it.x, it.y)?.id }
+        val lista = ambientes.map { a ->
+            ResumenAmbiente(a, dondeEsta[a.id].orEmpty().groupingBy { it.tipo }.eachCount())
+        }
+        val afuera = dondeEsta[null].orEmpty()
+        return if (afuera.isEmpty()) lista else lista + ResumenAmbiente(null, afuera.groupingBy { it.tipo }.eachCount())
+    }
+
+    /** Totales de toda la obra por tipo. */
+    fun totales(): Map<Long, Int> = puntos.groupingBy { it.tipo }.eachCount()
+}
+
+/**
+ * Todos los datos. Es inmutable: cada operación devuelve un libro nuevo, así
+ * un error a mitad de camino nunca deja nada a medias.
+ */
+data class Libro(
+    val version: Int = 1,
+    val ultimoId: Long = TIPOS_INICIALES.maxOf { it.id },
+    val tipos: List<TipoPunto> = TIPOS_INICIALES,
+    val obras: List<Obra> = emptyList(),
+) {
+    fun obra(id: Long?): Obra? = obras.firstOrNull { it.id == id }
+    fun tipo(id: Long): TipoPunto? = tipos.firstOrNull { it.id == id }
+
+    private fun conObra(id: Long, cambio: (Obra) -> Obra): Libro {
+        if (obra(id) == null) throw Aviso("Esa obra ya no existe")
+        return copy(obras = obras.map { if (it.id == id) cambio(it) else it })
+    }
+
+    // ---- Obras ----
+
+    fun agregarObra(nombre: String, direccion: String, hoy: LocalDate): Libro {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre a la obra (por ejemplo, el del cliente)")
+        val id = ultimoId + 1
+        val circuito = Circuito(id + 1, "Circuito 1", 0, LIMITE_INICIAL)
+        val obra = Obra(id, nombre.trim(), direccion.trim(), hoy, circuitos = listOf(circuito))
+        return copy(ultimoId = id + 1, obras = listOf(obra) + obras)
+    }
+
+    fun cambiarObra(id: Long, nombre: String, direccion: String): Libro {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre a la obra")
+        return conObra(id) { it.copy(nombre = nombre.trim(), direccion = direccion.trim()) }
+    }
+
+    fun borrarObra(id: Long): Libro = copy(obras = obras.filterNot { it.id == id })
+
+    // ---- Ambientes ----
+
+    /** Agrega un ambiente con el centro en ese lugar. El nuevo es el de id [ultimoId]. */
+    fun agregarAmbiente(obraId: Long, cx: Double, cy: Double, ancho: Double = 3.0, alto: Double = 3.0): Libro {
+        val id = ultimoId + 1
+        return conObra(obraId) { o ->
+            val numero = o.ambientes.size + 1
+            val a = Ambiente(id, "Ambiente $numero", redondear(cx - ancho / 2), redondear(cy - alto / 2), ancho, alto)
+            o.copy(ambientes = o.ambientes + a)
+        }.copy(ultimoId = id)
+    }
+
+    fun cambiarAmbiente(obraId: Long, id: Long, nombre: String, ancho: Double, alto: Double, circuito: Long?): Libro {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre al ambiente")
+        validarLado(ancho, "ancho")
+        validarLado(alto, "largo")
+        return conAmbiente(obraId, id) { a ->
+            a.copy(nombre = nombre.trim(), ancho = ancho, alto = alto, circuito = circuito)
+        }
+    }
+
+    /**
+     * Lo que se cambia arrastrando en el plano: lugar y tamaño. Si se mueve
+     * (sin cambiar el tamaño), se lleva lo que tiene adentro.
+     */
+    fun moverAmbiente(obraId: Long, id: Long, x: Double, y: Double, ancho: Double, alto: Double): Libro = conObra(obraId) { o ->
+        val a = o.ambiente(id) ?: throw Aviso("Ese ambiente ya no existe")
+        val nuevo = a.copy(
+            x = redondear(x),
+            y = redondear(y),
+            ancho = redondear(ancho).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+            alto = redondear(alto).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+        )
+        val dx = nuevo.x - a.x
+        val dy = nuevo.y - a.y
+        val mueve = (dx != 0.0 || dy != 0.0) && nuevo.ancho == a.ancho && nuevo.alto == a.alto
+        val (puntosAdentro, ambientesAdentro) = if (mueve) o.contenidoDe(a) else emptySet<Long>() to emptySet()
+        o.copy(
+            ambientes = o.ambientes.map {
+                when {
+                    it.id == id -> nuevo
+                    it.id in ambientesAdentro -> it.copy(x = it.x + dx, y = it.y + dy)
+                    else -> it
+                }
+            },
+            puntos = o.puntos.map { if (it.id in puntosAdentro) it.copy(x = it.x + dx, y = it.y + dy) else it },
+        )
+    }
+
+    fun borrarAmbiente(obraId: Long, id: Long): Libro =
+        conObra(obraId) { o -> o.copy(ambientes = o.ambientes.filterNot { it.id == id }) }
+
+    private fun conAmbiente(obraId: Long, id: Long, cambio: (Ambiente) -> Ambiente): Libro = conObra(obraId) { o ->
+        if (o.ambiente(id) == null) throw Aviso("Ese ambiente ya no existe")
+        o.copy(ambientes = o.ambientes.map { if (it.id == id) cambio(it) else it })
+    }
+
+    // ---- Circuitos ----
+
+    fun agregarCircuito(obraId: Long, nombre: String, color: Int, limite: Int): Libro {
+        val id = ultimoId + 1
+        return conObra(obraId) { o ->
+            validarCircuito(o, null, nombre, limite)
+            o.copy(circuitos = o.circuitos + Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite))
+        }.copy(ultimoId = id)
+    }
+
+    fun cambiarCircuito(obraId: Long, id: Long, nombre: String, color: Int, limite: Int): Libro = conObra(obraId) { o ->
+        if (o.circuito(id) == null) throw Aviso("Ese circuito ya no existe")
+        validarCircuito(o, id, nombre, limite)
+        o.copy(
+            circuitos = o.circuitos.map {
+                if (it.id == id) it.copy(nombre = nombre.trim(), color = color.mod(CANTIDAD_COLORES), limite = limite) else it
+            },
+        )
+    }
+
+    /** Los ambientes y puntos que lo tenían quedan sin circuito. */
+    fun borrarCircuito(obraId: Long, id: Long): Libro = conObra(obraId) { o ->
+        o.copy(
+            circuitos = o.circuitos.filterNot { it.id == id },
+            ambientes = o.ambientes.map { if (it.circuito == id) it.copy(circuito = null) else it },
+            puntos = o.puntos.map { if (it.circuito == id) it.copy(circuito = null) else it },
+        )
+    }
+
+    private fun validarCircuito(o: Obra, id: Long?, nombre: String, limite: Int) {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre al circuito")
+        if (o.circuitos.any { it.id != id && it.nombre.equals(nombre.trim(), ignoreCase = true) }) {
+            throw Aviso("Ya hay un circuito que se llama «${nombre.trim()}»")
+        }
+        if (limite !in 1..99) throw Aviso("El límite tiene que ser un número entre 1 y 99")
+    }
+
+    // ---- Puntos ----
+
+    /** El nuevo es el de id [ultimoId]. Toma el circuito del ambiente donde cae. */
+    fun agregarPunto(obraId: Long, tipo: Long, x: Double, y: Double): Libro {
+        if (tipo(tipo) == null) throw Aviso("Ese tipo de punto ya no existe")
+        val id = ultimoId + 1
+        return conObra(obraId) { o -> o.copy(puntos = o.puntos + Punto(id, tipo, x, y)) }.copy(ultimoId = id)
+    }
+
+    fun moverPunto(obraId: Long, id: Long, x: Double, y: Double): Libro =
+        conPunto(obraId, id) { it.copy(x = x, y = y) }
+
+    /** [circuito] en `null` vuelve a tomar el del ambiente. */
+    fun cambiarPunto(obraId: Long, id: Long, tipo: Long, circuito: Long?, nota: String): Libro {
+        if (tipo(tipo) == null) throw Aviso("Ese tipo de punto ya no existe")
+        return conPunto(obraId, id) { it.copy(tipo = tipo, circuito = circuito, nota = nota.trim()) }
+    }
+
+    fun borrarPunto(obraId: Long, id: Long): Libro =
+        conObra(obraId) { o -> o.copy(puntos = o.puntos.filterNot { it.id == id }) }
+
+    private fun conPunto(obraId: Long, id: Long, cambio: (Punto) -> Punto): Libro = conObra(obraId) { o ->
+        if (o.punto(id) == null) throw Aviso("Ese punto ya no existe")
+        o.copy(puntos = o.puntos.map { if (it.id == id) cambio(it) else it })
+    }
+
+    // ---- Tipos de punto ----
+
+    fun agregarTipo(nombre: String, letra: String, color: Int, cuenta: Boolean): Libro {
+        validarTipo(null, nombre, letra)
+        val id = ultimoId + 1
+        val t = TipoPunto(id, nombre.trim(), letra.trim().uppercase(), color.mod(CANTIDAD_COLORES), cuenta)
+        return copy(ultimoId = id, tipos = tipos + t)
+    }
+
+    fun cambiarTipo(id: Long, nombre: String, letra: String, color: Int, cuenta: Boolean): Libro {
+        if (tipo(id) == null) throw Aviso("Ese tipo ya no existe")
+        validarTipo(id, nombre, letra)
+        return copy(
+            tipos = tipos.map {
+                if (it.id == id) {
+                    it.copy(nombre = nombre.trim(), letra = letra.trim().uppercase(), color = color.mod(CANTIDAD_COLORES), cuenta = cuenta)
+                } else {
+                    it
+                }
+            },
+        )
+    }
+
+    /** Solo si no hay ningún punto de ese tipo en ninguna obra. */
+    fun borrarTipo(id: Long): Libro {
+        val usados = obras.sumOf { o -> o.puntos.count { it.tipo == id } }
+        if (usados > 0) {
+            throw Aviso("Hay $usados ${if (usados == 1) "punto" else "puntos"} de ese tipo en las obras: cambialos o borralos antes")
+        }
+        if (tipos.size == 1) throw Aviso("Tiene que quedar al menos un tipo de punto")
+        return copy(tipos = tipos.filterNot { it.id == id })
+    }
+
+    private fun validarTipo(id: Long?, nombre: String, letra: String) {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre al tipo de punto")
+        val l = letra.trim()
+        if (l.isEmpty() || l.length > 2) throw Aviso("La letra tiene que ser de 1 o 2 caracteres")
+        if (tipos.any { it.id != id && it.nombre.equals(nombre.trim(), ignoreCase = true) }) {
+            throw Aviso("Ya hay un tipo que se llama «${nombre.trim()}»")
+        }
+        if (tipos.any { it.id != id && it.letra.equals(l, ignoreCase = true) }) {
+            throw Aviso("La letra «${l.uppercase()}» ya la usa otro tipo")
+        }
+    }
+}
+
+/** Con los que arranca la app. Se pueden cambiar en «Ajustes». */
+val TIPOS_INICIALES = listOf(
+    TipoPunto(1, "Térmica", "TM", 1, cuenta = false),
+    TipoPunto(2, "Luz", "L", 0, cuenta = true),
+    TipoPunto(3, "Toma", "T", 2, cuenta = true),
+    TipoPunto(4, "Llave", "LL", 3, cuenta = false),
+    TipoPunto(5, "Toma especial", "TE", 4, cuenta = true),
+)
+
+private fun validarLado(valor: Double, cual: String) {
+    if (valor.isNaN() || valor < LADO_MINIMO) throw Aviso("El $cual tiene que ser de al menos ${metros(LADO_MINIMO)}")
+    if (valor > LADO_MAXIMO) throw Aviso("El $cual no puede pasar de ${metros(LADO_MAXIMO)}")
+}
+
+/** Las paredes se acomodan de a 25 cm, así los ambientes quedan alineados. */
+fun redondear(valor: Double, paso: Double = 0.25): Double = (valor / paso).roundToLong() * paso
+
+/** `3.5` → `3,5 m`; `3.25` → `3,25 m`; `4.0` → `4 m`. */
+fun metros(valor: Double): String {
+    val centimetros = (valor * 100).roundToLong()
+    val enteros = abs(centimetros) / 100
+    val resto = abs(centimetros) % 100
+    val signo = if (centimetros < 0) "-" else ""
+    val decimales = when {
+        resto == 0L -> ""
+        resto % 10 == 0L -> ",${resto / 10}"
+        else -> ",${resto.toString().padStart(2, '0')}"
+    }
+    return "$signo$enteros$decimales m"
+}
+
+/** Lee una medida escrita a mano: `3`, `3,5`, `3.5`, `3,5 m`. */
+fun leerMetros(texto: String, cual: String): Double {
+    val limpio = texto.trim().lowercase().removeSuffix("m").trim().replace(',', '.')
+    if (limpio.isEmpty()) throw Aviso("Escribí el $cual en metros")
+    return limpio.toDoubleOrNull() ?: throw Aviso("El $cual tiene que ser un número (por ejemplo 3,5)")
+}
+
+/** `"15"` → 15. */
+fun leerLimite(texto: String): Int =
+    texto.trim().toIntOrNull() ?: throw Aviso("Escribí el límite de bocas en números")

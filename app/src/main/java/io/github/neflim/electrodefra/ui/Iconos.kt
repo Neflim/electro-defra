@@ -1,0 +1,77 @@
+package io.github.neflim.electrodefra.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+// Trazos de Lucide (licencia ISC), como en las otras apps.
+private fun icono(nombre: String, vararg trazos: String): ImageVector {
+    val vector = ImageVector.Builder(nombre, 24.dp, 24.dp, 24f, 24f)
+    for (trazo in trazos) {
+        vector.addPath(
+            pathData = PathParser().parsePathString(trazo).toNodes(),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+    return vector.build()
+}
+
+object Iconos {
+    val Mas = icono("mas", "M5 12h14", "M12 5v14")
+    val Atras = icono("atras", "m12 19-7-7 7-7", "M19 12H5")
+    val Cerrar = icono("cerrar", "M18 6 6 18", "m6 6 12 12")
+    val Ajustes = icono(
+        "ajustes",
+        "M21 4H14", "M10 4H3", "M21 12H12", "M8 12H3", "M21 20H16", "M12 20H3",
+        "M14 2v4", "M8 10v4", "M16 18v4",
+    )
+    val Lapiz = icono(
+        "lapiz",
+        "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+        "m15 5 4 4",
+    )
+    val Tacho = icono(
+        "tacho",
+        "M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
+    )
+    /** Plano: una grilla con ambientes. */
+    val Plano = icono(
+        "plano",
+        "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        "M3 9h18", "M9 21V9",
+    )
+    /** Circuitos: un rayo. */
+    val Rayo = icono(
+        "rayo",
+        "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z",
+    )
+    val Lista = icono("lista", "M3 12h.01", "M3 18h.01", "M3 6h.01", "M8 12h13", "M8 18h13", "M8 6h13")
+    val Compartir = icono(
+        "compartir",
+        "M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+        "M15 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "m8.59 13.51 6.83 3.98", "m15.41 6.51-6.82 3.98",
+    )
+    /** Elegir y mover: el puntero. */
+    val Puntero = icono(
+        "puntero",
+        "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+    )
+    val Cuadrado = icono("cuadrado", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 8v8", "M8 12h8")
+    /** Encuadrar: cuatro esquinas. */
+    val Encuadrar = icono(
+        "encuadrar",
+        "M8 3H5a2 2 0 0 0-2 2v3", "M21 8V5a2 2 0 0 0-2-2h-3", "M3 16v3a2 2 0 0 0 2 2h3", "M16 21h3a2 2 0 0 0 2-2v-3",
+    )
+    val Casa = icono(
+        "casa",
+        "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
+        "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )
+}

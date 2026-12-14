@@ -1,0 +1,669 @@
+package io.github.neflim.electrodefra.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.neflim.electrodefra.Borrable
+import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.Modo
+import io.github.neflim.electrodefra.Seleccion
+import io.github.neflim.electrodefra.nucleo.Ambiente
+import io.github.neflim.electrodefra.nucleo.LADO_MAXIMO
+import io.github.neflim.electrodefra.nucleo.LADO_MINIMO
+import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.Punto
+import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.metros
+import io.github.neflim.electrodefra.nucleo.redondear
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Qué parte del plano se ve. Un punto en metros (x, y) cae en la pantalla en
+ * `x * escala + desplazamiento.x`. Vive en el ViewModel para que no se pierda al
+ * cambiar de pestaña.
+ */
+class Vista {
+    /** Píxeles por metro. 0: todavía no se encuadró. */
+    var escala by mutableFloatStateOf(0f)
+    var desplazamiento by mutableStateOf(Offset.Zero)
+
+    fun aPantalla(x: Double, y: Double): Offset =
+        Offset((x * escala).toFloat() + desplazamiento.x, (y * escala).toFloat() + desplazamiento.y)
+
+    fun aMetrosX(px: Float): Double = ((px - desplazamiento.x) / escala).toDouble()
+    fun aMetrosY(py: Float): Double = ((py - desplazamiento.y) / escala).toDouble()
+
+    /** Acerca o aleja dejando quieto el lugar que está bajo los dedos. */
+    fun zoom(factor: Float, centro: Offset, minimo: Float, maximo: Float) {
+        val nueva = (escala * factor).coerceIn(minimo, maximo)
+        val real = nueva / escala
+        desplazamiento = centro - (centro - desplazamiento) * real
+        escala = nueva
+    }
+
+    /** Que entre todo lo dibujado, dejando lugar abajo para las herramientas. */
+    fun encuadrar(obra: Obra, tamano: IntSize, densidad: Float) {
+        val margen = 28f * densidad
+        val abajo = 150f * densidad
+        val ancho = tamano.width - 2 * margen
+        val alto = tamano.height - margen - abajo
+        val xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
+        val ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+        if (xs.isEmpty() || ancho <= 0 || alto <= 0) {
+            escala = 40f * densidad
+            desplazamiento = Offset(tamano.width / 2f - 1.5f * escala, max(margen, (tamano.height - abajo) / 2f - 1.5f * escala))
+            return
+        }
+        val minX = xs.min()
+        val maxX = xs.max()
+        val minY = ys.min()
+        val maxY = ys.max()
+        val bw = max(maxX - minX, 1.0)
+        val bh = max(maxY - minY, 1.0)
+        escala = min(ancho / bw, alto / bh).toFloat().coerceIn(ESCALA_MIN * densidad, ESCALA_MAX * densidad)
+        val sobraX = ancho - (bw * escala).toFloat()
+        val sobraY = alto - (bh * escala).toFloat()
+        desplazamiento = Offset(
+            margen + sobraX / 2 - (minX * escala).toFloat(),
+            margen + max(0f, sobraY / 2) - (minY * escala).toFloat(),
+        )
+    }
+
+    companion object {
+        /** En dp por metro. */
+        const val ESCALA_MIN = 6f
+        const val ESCALA_MAX = 400f
+    }
+}
+
+/** Lo que se está arrastrando, ya con el lugar nuevo, hasta que se suelta. */
+private sealed interface Arrastre {
+    data class DeAmbiente(
+        val id: Long,
+        val x: Double,
+        val y: Double,
+        val ancho: Double,
+        val alto: Double,
+        /** Cuánto se movió (no cuando se cambia el tamaño), para llevar lo de adentro. */
+        val dx: Double,
+        val dy: Double,
+        val puntos: Set<Long>,
+        val ambientes: Set<Long>,
+    ) : Arrastre
+
+    data class DePunto(val id: Long, val x: Double, val y: Double) : Arrastre
+}
+
+/** Qué se agarró al apoyar el dedo. */
+private sealed interface Agarre {
+    data object Fondo : Agarre
+    data class Esquina(val a: Ambiente) : Agarre
+    data class MoverAmbiente(val a: Ambiente, val puntos: Set<Long>, val ambientes: Set<Long>) : Agarre
+    data class MoverPunto(val p: Punto) : Agarre
+}
+
+@Composable
+fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
+    val vista = vm.vista
+    val densidad = LocalDensity.current.density
+    var tamano by remember { mutableStateOf(IntSize.Zero) }
+    var arrastre by remember { mutableStateOf<Arrastre?>(null) }
+    val medidor = rememberTextMeasurer()
+
+    // Lo que leen los gestos: siempre lo último, sin reiniciar el detector.
+    val obraActual by rememberUpdatedState(obra)
+    val seleccionActual by rememberUpdatedState(vm.seleccion)
+    val modoActual by rememberUpdatedState(vm.modo)
+
+    LaunchedEffect(tamano, obra.id) {
+        if (tamano != IntSize.Zero && vista.escala == 0f) vista.encuadrar(obra, tamano, densidad)
+    }
+
+    val estados = obra.estados(vm.libro.tipos)
+    val pasados = estados.filter { it.pasado }.map { it.circuito.id }.toSet()
+
+    fun agarrar(pos: Offset): Agarre {
+        val o = obraActual
+        when (val s = seleccionActual) {
+            is Seleccion.DeAmbiente -> {
+                val a = o.ambiente(s.id) ?: return Agarre.Fondo
+                val esquina = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
+                if ((esquina - pos).getDistance() < 30 * densidad) return Agarre.Esquina(a)
+                if (a.contiene(vista.aMetrosX(pos.x), vista.aMetrosY(pos.y))) {
+                    val (puntos, ambientes) = o.contenidoDe(a)
+                    return Agarre.MoverAmbiente(a, puntos, ambientes)
+                }
+            }
+            is Seleccion.DePunto -> {
+                val p = o.punto(s.id) ?: return Agarre.Fondo
+                if ((vista.aPantalla(p.x, p.y) - pos).getDistance() < 28 * densidad) return Agarre.MoverPunto(p)
+            }
+            null -> Unit
+        }
+        return Agarre.Fondo
+    }
+
+    fun mover(agarre: Agarre, total: Offset): Arrastre? {
+        val dx = (total.x / vista.escala).toDouble()
+        val dy = (total.y / vista.escala).toDouble()
+        return when (agarre) {
+            Agarre.Fondo -> null
+            is Agarre.Esquina -> {
+                val a = agarre.a
+                Arrastre.DeAmbiente(
+                    a.id, a.x, a.y,
+                    redondear(a.ancho + dx).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+                    redondear(a.alto + dy).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+                    0.0, 0.0, emptySet(), emptySet(),
+                )
+            }
+            is Agarre.MoverAmbiente -> {
+                val a = agarre.a
+                val nx = redondear(a.x + dx)
+                val ny = redondear(a.y + dy)
+                Arrastre.DeAmbiente(a.id, nx, ny, a.ancho, a.alto, nx - a.x, ny - a.y, agarre.puntos, agarre.ambientes)
+            }
+            is Agarre.MoverPunto -> Arrastre.DePunto(agarre.p.id, agarre.p.x + dx, agarre.p.y + dy)
+        }
+    }
+
+    fun puntoEn(pos: Offset): Punto? = obraActual.puntos
+        .map { it to (vista.aPantalla(it.x, it.y) - pos).getDistance() }
+        .filter { it.second < 22 * densidad }
+        .minByOrNull { it.second }?.first
+
+    fun alTocar(pos: Offset) {
+        val mx = vista.aMetrosX(pos.x)
+        val my = vista.aMetrosY(pos.y)
+        val p = puntoEn(pos)
+        when {
+            p != null -> vm.elegir(Seleccion.DePunto(p.id))
+            modoActual is Modo.Poner -> vm.ponerPunto(mx, my)
+            else -> vm.elegir(obraActual.ambienteEn(mx, my)?.let { Seleccion.DeAmbiente(it.id) })
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .testTag("plano")
+                .onSizeChanged { tamano = it }
+                .pointerInput(obra.id) {
+                    awaitEachGesture {
+                        val inicio = awaitFirstDown(requireUnconsumed = false).position
+                        val agarre = agarrar(inicio)
+                        var movio = false
+                        var dosDedos = false
+                        var total = Offset.Zero
+                        while (true) {
+                            val evento = awaitPointerEvent()
+                            val apretados = evento.changes.count { it.pressed }
+                            if (apretados == 0) break
+                            if (apretados >= 2) {
+                                if (!dosDedos) {
+                                    dosDedos = true
+                                    arrastre = null
+                                }
+                                val centro = evento.calculateCentroid(useCurrent = true)
+                                vista.zoom(evento.calculateZoom(), centro, Vista.ESCALA_MIN * density, Vista.ESCALA_MAX * density)
+                                vista.desplazamiento += evento.calculatePan()
+                                evento.changes.forEach { it.consume() }
+                            } else if (!dosDedos) {
+                                val cambio = evento.changes.first { it.pressed }
+                                val delta = cambio.positionChange()
+                                total += delta
+                                if (!movio && total.getDistance() > viewConfiguration.touchSlop) movio = true
+                                if (movio) {
+                                    if (agarre == Agarre.Fondo) vista.desplazamiento += delta else arrastre = mover(agarre, total)
+                                    cambio.consume()
+                                }
+                            }
+                        }
+                        when {
+                            dosDedos -> Unit
+                            !movio -> alTocar(inicio)
+                            else -> {
+                                when (val a = arrastre) {
+                                    is Arrastre.DeAmbiente -> vm.moverAmbiente(a.id, a.x, a.y, a.ancho, a.alto)
+                                    is Arrastre.DePunto -> vm.moverPunto(a.id, a.x, a.y)
+                                    null -> Unit
+                                }
+                                arrastre = null
+                            }
+                        }
+                    }
+                },
+        ) {
+            if (vista.escala == 0f) return@Canvas
+            dibujarGrilla(vista)
+            dibujarPlano(vista, obra, vm, arrastre, pasados, medidor)
+        }
+
+        Column(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (e in estados) {
+                        Chip(color(e.circuito.color), "${e.circuito.nombre}  ${e.bocas}/${e.circuito.limite}", colorDeConteo(e.bocas, e.circuito.limite))
+                    }
+                }
+                Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
+                    BotonIcono(Iconos.Encuadrar, "Encuadrar", { if (tamano != IntSize.Zero) vista.encuadrar(obra, tamano, densidad) })
+                }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when (val s = vm.seleccion) {
+                is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
+                is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
+                null -> Ayuda(vm, obra)
+            }
+            Herramientas(vm, alAgregarAmbiente = {
+                if (tamano != IntSize.Zero) {
+                    // En el centro de lo que queda visible arriba de las herramientas.
+                    val cx = vista.aMetrosX(tamano.width / 2f)
+                    // Arriba del panel que se abre al elegirlo.
+                    val cy = vista.aMetrosY((tamano.height - 280 * densidad) / 2f)
+                    vm.agregarAmbiente(redondear(cx, 0.5), redondear(cy, 0.5))
+                }
+            })
+        }
+    }
+}
+
+// ---- Dibujo ----
+
+private fun DrawScope.dibujarGrilla(vista: Vista) {
+    val escala = vista.escala
+    // Con mucho zoom afuera, de a 5 metros para que no sea una mancha.
+    val paso = if (escala < 14 * density) 5.0 else 1.0
+    val desdeX = floor(vista.aMetrosX(0f) / paso) * paso
+    val hastaX = vista.aMetrosX(size.width)
+    val desdeY = floor(vista.aMetrosY(0f) / paso) * paso
+    val hastaY = vista.aMetrosY(size.height)
+    var x = desdeX
+    while (x <= hastaX) {
+        val px = vista.aPantalla(x, 0.0).x
+        val fuerte = Math.floorMod(Math.round(x), 5) == 0
+        drawLine(if (fuerte) Color(0xFF222222) else Color(0xFF151515), Offset(px, 0f), Offset(px, size.height), 1f)
+        x += paso
+    }
+    var y = desdeY
+    while (y <= hastaY) {
+        val py = vista.aPantalla(0.0, y).y
+        val fuerte = Math.floorMod(Math.round(y), 5) == 0
+        drawLine(if (fuerte) Color(0xFF222222) else Color(0xFF151515), Offset(0f, py), Offset(size.width, py), 1f)
+        y += paso
+    }
+}
+
+private fun DrawScope.dibujarPlano(
+    vista: Vista,
+    obra: Obra,
+    vm: ElectroViewModel,
+    arrastre: Arrastre?,
+    pasados: Set<Long>,
+    medidor: TextMeasurer,
+) {
+    val arrastreAmbiente = arrastre as? Arrastre.DeAmbiente
+    val arrastrePunto = arrastre as? Arrastre.DePunto
+    val seleccion = vm.seleccion
+
+    // Cómo se ve cada ambiente ahora mismo, con lo que se está arrastrando.
+    fun actual(a: Ambiente): Ambiente {
+        val ar = arrastreAmbiente ?: return a
+        return when {
+            a.id == ar.id -> a.copy(x = ar.x, y = ar.y, ancho = ar.ancho, alto = ar.alto)
+            a.id in ar.ambientes -> a.copy(x = a.x + ar.dx, y = a.y + ar.dy)
+            else -> a
+        }
+    }
+
+    // Los grandes primero, así los de adentro (la cocina en el sector) quedan arriba.
+    for (original in obra.ambientes.sortedByDescending { it.superficie }) {
+        val a = actual(original)
+        val elegido = seleccion == Seleccion.DeAmbiente(a.id)
+        val circuito = obra.circuito(obra.circuitoDeAmbiente(original))
+        val tinte = circuito?.let { color(it.color) }
+        val arriba = vista.aPantalla(a.x, a.y)
+        val abajo = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
+        val tam = Size(abajo.x - arriba.x, abajo.y - arriba.y)
+        drawRect(tinte?.copy(alpha = 0.12f) ?: Color(0xFF0C0C0C), arriba, tam)
+        drawRect(
+            when {
+                elegido -> Blanco
+                tinte != null -> tinte.copy(alpha = 0.85f)
+                else -> Color(0xFF5A5A5A)
+            },
+            arriba,
+            tam,
+            style = Stroke(if (elegido) 2.5f * density else 1.6f * density),
+        )
+        // Nombre y medidas en la esquina de arriba.
+        val anchoTexto = (tam.width - 10 * density).toInt()
+        if (anchoTexto > 16 * density && tam.height > 18 * density) {
+            val nombre = medidor.measure(
+                a.nombre,
+                TextStyle(color = Texto, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = anchoTexto),
+            )
+            drawText(nombre, topLeft = arriba + Offset(5 * density, 4 * density))
+            if (tam.height > 36 * density) {
+                val medidas = medidor.measure(
+                    "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}",
+                    TextStyle(color = Gris, fontSize = 10.sp),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    constraints = Constraints(maxWidth = anchoTexto),
+                )
+                drawText(medidas, topLeft = arriba + Offset(5 * density, 4 * density + nombre.size.height))
+            }
+        }
+        if (elegido) {
+            // Las medidas sobre los lados, y la esquina para agrandar.
+            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 12 * density))
+            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 6 * density, (arriba.y + abajo.y) / 2), alinearIzquierda = true)
+            drawCircle(Negro, 12 * density, abajo)
+            drawCircle(Blanco, 9 * density, abajo)
+            drawCircle(Negro, 3 * density, abajo)
+        }
+    }
+
+    val radio = 11 * density
+    for (original in obra.puntos) {
+        val p = when {
+            arrastrePunto?.id == original.id -> original.copy(x = arrastrePunto.x, y = arrastrePunto.y)
+            arrastreAmbiente != null && original.id in arrastreAmbiente.puntos ->
+                original.copy(x = original.x + arrastreAmbiente.dx, y = original.y + arrastreAmbiente.dy)
+            else -> original
+        }
+        val tipo = vm.libro.tipo(p.tipo) ?: continue
+        val centro = vista.aPantalla(p.x, p.y)
+        val elegido = seleccion == Seleccion.DePunto(p.id)
+        val circuito = obra.circuitoDe(original)
+        if (elegido) drawCircle(Blanco, radio + 4 * density, centro)
+        if (circuito != null && circuito in pasados && tipo.cuenta) {
+            drawCircle(Rojo, radio + 3 * density, centro, style = Stroke(2 * density))
+        }
+        drawCircle(Negro, radio + 1.2f * density, centro)
+        drawCircle(color(tipo.color), radio, centro)
+        val letra = medidor.measure(
+            tipo.letra,
+            TextStyle(color = Negro, fontSize = if (tipo.letra.length > 1) 9.sp else 11.sp, fontWeight = FontWeight.Bold),
+        )
+        drawText(letra, topLeft = centro - Offset(letra.size.width / 2f, letra.size.height / 2f))
+        // Un puntito blanco si se le eligió el circuito a mano (no el del ambiente).
+        if (!obra.heredaCircuito(original)) drawCircle(Blanco, 2.5f * density, centro + Offset(radio * 0.75f, -radio * 0.75f))
+    }
+}
+
+/** Un cartelito oscuro con una medida. */
+private fun DrawScope.etiqueta(medidor: TextMeasurer, texto: String, en: Offset, alinearIzquierda: Boolean = false) {
+    val t = medidor.measure(texto, TextStyle(color = Texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+    val pad = 4 * density
+    val ancho = t.size.width + 2 * pad
+    val alto = t.size.height.toFloat()
+    val izquierda = if (alinearIzquierda) en.x else en.x - ancho / 2
+    drawRoundRect(Color(0xE6000000), Offset(izquierda, en.y - alto / 2), Size(ancho, alto), CornerRadius(6 * density))
+    drawText(t, topLeft = Offset(izquierda + pad, en.y - alto / 2))
+}
+
+// ---- Herramientas y paneles ----
+
+@Composable
+private fun Herramientas(vm: ElectroViewModel, alAgregarAmbiente: () -> Unit) {
+    val forma = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(Color(0xF2141414))
+            .border(1.dp, Borde, forma)
+            .horizontalScroll(rememberScrollState())
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Herramienta("Elegir", vm.modo == Modo.Elegir, { vm.elegirModo(Modo.Elegir) }) {
+            Icon(Iconos.Puntero, null, Modifier.size(20.dp), tint = if (vm.modo == Modo.Elegir) Negro else Texto)
+        }
+        Herramienta("Ambiente", false, alAgregarAmbiente) {
+            Icon(Iconos.Cuadrado, null, Modifier.size(20.dp), tint = Texto)
+        }
+        Box(Modifier.size(1.dp, 34.dp).background(Borde))
+        for (t in vm.libro.tipos) {
+            val activo = vm.modo == Modo.Poner(t.id)
+            Herramienta(t.nombre, activo, { vm.elegirModo(Modo.Poner(t.id)) }) {
+                Marca(t.letra, color(t.color), 22)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Herramienta(nombre: String, activa: Boolean, alTocar: () -> Unit, icono: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (activa) Blanco else Color.Transparent)
+            .clickable(onClick = alTocar)
+            .semantics { contentDescription = nombre }
+            .testTag("herramienta-$nombre")
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .widthIn(min = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        icono()
+        Text(nombre, color = if (activa) Negro else Gris, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
+/** Debajo del plano cuando no hay nada elegido: qué hacer ahora. */
+@Composable
+private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
+    val modo = vm.modo
+    val texto = when {
+        modo is Modo.Poner -> {
+            val t = vm.libro.tipo(modo.tipo)
+            "Tocá el plano para poner: ${t?.nombre ?: "?"}. Tocá «Elegir» cuando termines."
+        }
+        obra.ambientes.isEmpty() -> "Tocá «Ambiente» para dibujar el primer rectángulo. Con dos dedos acercás y alejás."
+        else -> "Tocá un ambiente o un punto para cambiarlo. Elegí un tipo de abajo para ir poniendo puntos."
+    }
+    Text(
+        texto,
+        Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xE6141414)).padding(horizontal = 12.dp, vertical = 8.dp),
+        color = Gris,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+    )
+}
+
+/** Un panel de abajo que no tapa todo el plano. */
+@Composable
+private fun Panel(contenido: @Composable () -> Unit) {
+    val forma = RoundedCornerShape(16.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 300.dp)
+            .clip(forma)
+            .background(Color(0xF7111111))
+            .border(1.dp, Color(0xFF2A2A2A), forma)
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) { contenido() }
+}
+
+/** `3.5` → `3,5` para escribir en un campo. */
+private fun numero(v: Double): String = metros(v).removeSuffix(" m")
+
+@Composable
+private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
+    var editando by remember(a.id) { mutableStateOf(false) }
+    var nombre by remember(a.id, a.nombre) { mutableStateOf(a.nombre) }
+    var ancho by remember(a.id, a.ancho) { mutableStateOf(numero(a.ancho)) }
+    var alto by remember(a.id, a.alto) { mutableStateOf(numero(a.alto)) }
+    val guardar = { if (vm.guardarAmbiente(a.id, nombre, ancho, alto)) editando = false }
+    val b = Borrable(Borrable.Tipo.Ambiente, a.id)
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Titulo(a.nombre)
+                Nota("${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}")
+            }
+            BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) Blanco else Gris)
+            BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
+        }
+        if (editando) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ConEtiqueta("Nombre", Modifier.weight(1f)) {
+                    Campo(nombre, { nombre = it }, "Cocina", "ambiente-nombre", Modifier.fillMaxWidth())
+                }
+                ConEtiqueta("Ancho (m)", Modifier.width(76.dp)) {
+                    Campo(ancho, { ancho = it }, "3", "ambiente-ancho", Modifier.fillMaxWidth(), numerico = true)
+                }
+                ConEtiqueta("Largo (m)", Modifier.width(76.dp)) {
+                    Campo(alto, { alto = it }, "3", "ambiente-largo", Modifier.fillMaxWidth(), numerico = true, alTerminar = { guardar() })
+                }
+            }
+            BotonPrincipal("Guardar", { guardar() })
+        }
+
+        val propio = a.circuito?.takeIf { obra.circuito(it) != null }
+        val heredado = if (propio == null) obra.circuito(obra.circuitoDeAmbiente(a)) else null
+        if (obra.circuitos.isEmpty()) {
+            Nota("Agregá circuitos en la pestaña «Circuitos».", color = Ambar)
+        } else {
+            Opciones(
+                listOf(Opcion<Long?>(null, if (heredado != null) "El de afuera (${heredado.nombre})" else "Sin circuito")) +
+                    obra.circuitos.map { Opcion<Long?>(it.id, it.nombre, color(it.color)) },
+                propio,
+                "ambiente-circuito",
+                enUnaLinea = true,
+            ) { vm.circuitoDeAmbiente(a.id, it) }
+        }
+
+        val adentro = obra.resumenPorAmbiente().firstOrNull { it.ambiente?.id == a.id }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Nota(
+                if (vm.aConfirmar == b) "Se borra el rectángulo; los puntos quedan." else detalle(adentro?.porTipo.orEmpty(), vm.libro.tipos),
+                Modifier.weight(1f),
+                color = if (vm.aConfirmar == b) Rojo else Texto,
+            )
+            BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+        }
+    }
+}
+
+@Composable
+private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
+    val tipo = vm.libro.tipo(p.tipo)
+    var nota by remember(p.id, p.nota) { mutableStateOf(p.nota) }
+    val ambiente = obra.ambienteEn(p.x, p.y)
+    val b = Borrable(Borrable.Tipo.Punto, p.id)
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (tipo != null) Marca(tipo.letra, color(tipo.color), 26)
+            Column(Modifier.weight(1f)) {
+                Titulo(tipo?.nombre ?: "Punto")
+                Nota((ambiente?.nombre ?: "Fuera de los ambientes") + " · arrastralo para moverlo")
+            }
+            BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
+        }
+        Opciones(vm.libro.tipos.map { Opcion(it.id, it.nombre, color(it.color)) }, p.tipo, "punto-tipo", enUnaLinea = true) {
+            vm.cambiarPunto(p.id, tipo = it)
+        }
+        val delAmbiente = ambiente?.let { obra.circuito(obra.circuitoDeAmbiente(it)) }
+        val elegido = if (obra.heredaCircuito(p)) null else p.circuito
+        Opciones(
+            listOf(Opcion<Long?>(null, "El del ambiente" + (delAmbiente?.let { " (${it.nombre})" } ?: " (ninguno)"))) +
+                obra.circuitos.map { Opcion<Long?>(it.id, it.nombre, color(it.color)) },
+            elegido,
+            "punto-circuito",
+            enUnaLinea = true,
+        ) { vm.cambiarPunto(p.id, circuito = it) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Campo(
+                nota, { nota = it }, "Nota: heladera, aire…", "punto-nota", Modifier.weight(1f),
+                alTerminar = { vm.cambiarPunto(p.id, nota = nota) },
+            )
+            if (nota != p.nota) {
+                BotonPrincipal("Guardar", { vm.cambiarPunto(p.id, nota = nota) })
+            } else {
+                BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+            }
+        }
+    }
+}

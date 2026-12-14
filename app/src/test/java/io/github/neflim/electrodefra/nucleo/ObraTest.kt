@@ -1,0 +1,245 @@
+package io.github.neflim.electrodefra.nucleo
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.time.LocalDate
+
+class ObraTest {
+    private val hoy = LocalDate.of(2026, 12, 14)
+    private val luz = 2L
+    private val toma = 3L
+    private val llave = 4L
+
+    /** Una obra nueva con su circuito 1 y el id de los dos. */
+    private fun conObra(): Triple<Libro, Long, Long> {
+        val l = Libro().agregarObra("Casa de Pérez", "Calle 123", hoy)
+        val o = l.obras.first()
+        return Triple(l, o.id, o.circuitos.first().id)
+    }
+
+    @Test
+    fun obraNuevaTraeUnCircuitoDeQuince() {
+        val (l, obra, _) = conObra()
+        val c = l.obra(obra)!!.circuitos.single()
+        assertEquals("Circuito 1", c.nombre)
+        assertEquals(15, c.limite)
+    }
+
+    @Test
+    fun losPuntosTomanElCircuitoDelAmbiente() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5) // de 0 a 3
+        val living = l.ultimoId
+        l = l.cambiarAmbiente(obra, living, "Living", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, toma, 1.0, 1.0)
+        val p = l.obra(obra)!!.punto(l.ultimoId)!!
+        assertEquals(c1, l.obra(obra)!!.circuitoDe(p))
+        assertTrue(l.obra(obra)!!.heredaCircuito(p))
+    }
+
+    @Test
+    fun laCocinaDentroDelSectorTomaElCircuitoDelSector() {
+        var (l, obra, c1) = conObra()
+        // Sector 2 de 0 a 6, y la cocina adentro, de 0 a 2.
+        l = l.agregarAmbiente(obra, 3.0, 3.0, 6.0, 6.0)
+        val sector = l.ultimoId
+        l = l.cambiarAmbiente(obra, sector, "Sector 2", 6.0, 6.0, c1)
+        l = l.agregarAmbiente(obra, 1.0, 1.0, 2.0, 2.0)
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 2.0, 2.0, null)
+        l = l.agregarPunto(obra, toma, 0.5, 0.5)
+        val o = l.obra(obra)!!
+        val p = o.puntos.single()
+        assertEquals("Cocina", o.ambienteEn(p.x, p.y)!!.nombre)
+        assertEquals(c1, o.circuitoDe(p))
+    }
+
+    @Test
+    fun cuentaSoloLosTiposQueSuman() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Pieza", 3.0, 3.0, c1)
+        repeat(10) { l = l.agregarPunto(obra, toma, 1.0, 1.0) }
+        repeat(5) { l = l.agregarPunto(obra, luz, 2.0, 2.0) }
+        repeat(3) { l = l.agregarPunto(obra, llave, 2.0, 2.0) }
+        val e = l.obra(obra)!!.estados(l.tipos).single()
+        assertEquals(15, e.bocas)
+        assertTrue(e.lleno)
+        assertFalse(e.pasado)
+        assertEquals(3, e.porTipo[llave])
+
+        l = l.agregarPunto(obra, toma, 1.0, 1.0)
+        val pasado = l.obra(obra)!!.estados(l.tipos).single()
+        assertTrue(pasado.pasado)
+        assertEquals(-1, pasado.libres)
+        assertEquals(1, l.obra(obra)!!.pasados(l.tipos))
+    }
+
+    @Test
+    fun unPuntoPuedeIrAOtroCircuito() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarCircuito(obra, "Tomas cocina", 1, 15)
+        val c2 = l.ultimoId
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, toma, 1.0, 1.0)
+        val p = l.ultimoId
+        l = l.cambiarPunto(obra, p, toma, c2, "heladera")
+        val o = l.obra(obra)!!
+        assertEquals(c2, o.circuitoDe(o.punto(p)!!))
+        assertEquals(listOf(0, 1), o.estados(l.tipos).map { it.bocas })
+        assertEquals(listOf("Cocina"), o.estados(l.tipos)[1].ambientes)
+    }
+
+    @Test
+    fun borrarUnCircuitoDejaLosPuntosSinCircuito() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Baño", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, luz, 1.0, 1.0)
+        l = l.borrarCircuito(obra, c1)
+        val o = l.obra(obra)!!
+        assertNull(o.ambientes.single().circuito)
+        assertEquals(1, o.sinCircuito(l.tipos).size)
+    }
+
+    @Test
+    fun puntoFueraDeLosAmbientes() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.agregarPunto(obra, luz, 10.0, 10.0)
+        val r = l.obra(obra)!!.resumenPorAmbiente()
+        assertEquals(2, r.size)
+        assertNull(r.last().ambiente)
+        assertEquals(1, r.last().total)
+    }
+
+    @Test
+    fun moverAcomodaDeA25cmYNoDejaAmbientesDeCero() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        val id = l.ultimoId
+        l = l.moverAmbiente(obra, id, 1.12, 2.9, 0.1, 3.38)
+        val a = l.obra(obra)!!.ambiente(id)!!
+        assertEquals(1.0, a.x, 0.0)
+        assertEquals(3.0, a.y, 0.0)
+        assertEquals(0.5, a.ancho, 0.0)
+        assertEquals(3.5, a.alto, 0.0)
+    }
+
+    @Test
+    fun moverUnSectorSeLlevaLoDeAdentro() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 3.0, 3.0, 6.0, 6.0) // sector de 0 a 6
+        val sector = l.ultimoId
+        l = l.cambiarAmbiente(obra, sector, "Sector 2", 6.0, 6.0, c1)
+        l = l.agregarAmbiente(obra, 1.0, 1.0, 2.0, 2.0) // cocina de 0 a 2
+        val cocina = l.ultimoId
+        l = l.agregarPunto(obra, toma, 0.5, 0.5)
+        val adentro = l.ultimoId
+        l = l.agregarPunto(obra, toma, 8.0, 8.0)
+        val afuera = l.ultimoId
+        l = l.moverAmbiente(obra, sector, 10.0, 0.0, 6.0, 6.0)
+        val o = l.obra(obra)!!
+        assertEquals(10.0, o.ambiente(cocina)!!.x, 0.0)
+        assertEquals(10.5, o.punto(adentro)!!.x, 0.0)
+        assertEquals(8.0, o.punto(afuera)!!.x, 0.0)
+        // La cocina sin circuito propio sigue tomando el del sector.
+        assertEquals(c1, o.circuitoDeAmbiente(o.ambiente(cocina)!!))
+        // Cambiar el tamaño no mueve nada más.
+        l = l.moverAmbiente(obra, sector, 10.0, 0.0, 8.0, 6.0)
+        assertEquals(10.5, l.obra(obra)!!.punto(adentro)!!.x, 0.0)
+    }
+
+    @Test(expected = Aviso::class)
+    fun limiteFueraDeRango() {
+        val (l, obra, _) = conObra()
+        l.agregarCircuito(obra, "C2", 0, 0)
+    }
+
+    @Test(expected = Aviso::class)
+    fun noSeBorraUnTipoEnUso() {
+        var (l, obra, _) = conObra()
+        l = l.agregarPunto(obra, luz, 0.0, 0.0)
+        l.borrarTipo(luz)
+    }
+
+    @Test(expected = Aviso::class)
+    fun letraRepetida() {
+        Libro().agregarTipo("Timbre", "t", 5, false)
+    }
+
+    @Test
+    fun medidas() {
+        assertEquals("3 m", metros(3.0))
+        assertEquals("3,5 m", metros(3.5))
+        assertEquals("3,25 m", metros(3.25))
+        assertEquals("0,05 m", metros(0.05))
+        assertEquals(3.5, leerMetros("3,5", "ancho"), 0.0)
+        assertEquals(4.25, leerMetros(" 4.25 m ", "ancho"), 0.0)
+    }
+
+    @Test
+    fun plurales() {
+        assertEquals("Luces", plural("Luz", 2))
+        assertEquals("Tomas", plural("Toma", 3))
+        assertEquals("Tomas especiales", plural("Toma especial", 2))
+        assertEquals("Térmica", plural("Térmica", 1))
+        assertEquals("1 Luz · 2 Tomas", detalle(mapOf(toma to 2, luz to 1), Libro().tipos))
+    }
+
+    @Test
+    fun idaYVueltaPorJson() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Living", 3.25, 4.0, c1)
+        l = l.agregarPunto(obra, toma, 1.234567, 2.0)
+        l = l.cambiarPunto(obra, l.ultimoId, toma, null, "al lado de la tele")
+        l = l.agregarTipo("Timbre", "TB", 6, false)
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(l.tipos, vuelta.tipos)
+        assertEquals(l.ultimoId, vuelta.ultimoId)
+        val o = vuelta.obra(obra)!!
+        assertEquals(l.obra(obra)!!.ambientes, o.ambientes)
+        assertEquals(1.23, o.puntos.single().x, 0.0)
+        assertEquals("al lado de la tele", o.puntos.single().nota)
+        assertNull(o.puntos.single().circuito)
+    }
+
+    @Test
+    fun resumenParaCompartir() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Cocina", 3.0, 3.0, c1)
+        repeat(16) { l = l.agregarPunto(obra, toma, 1.0, 1.0) }
+        val texto = l.obra(obra)!!.textoResumen(l.tipos)
+        assertTrue(texto, texto.contains("❌ Circuito 1: 16 de 15 bocas"))
+        assertTrue(texto, texto.contains("• Cocina (3 m × 3 m): 16 Tomas"))
+    }
+
+    @Test
+    fun almacenGuardaYRestaura() {
+        val carpeta = Files.createTempDirectory("electro").toFile()
+        try {
+            val almacen = Almacen(carpeta)
+            assertTrue(almacen.cargar().obras.isEmpty())
+            val (l, _, _) = conObra()
+            almacen.guardar(l)
+            assertEquals(l, almacen.cargar())
+            almacen.guardar(l.agregarObra("Otra", "", hoy))
+            assertTrue(File(carpeta, "respaldos").listFiles()!!.isNotEmpty())
+        } finally {
+            carpeta.deleteRecursively()
+        }
+    }
+
+    @Test(expected = Aviso::class)
+    fun versionMasNueva() {
+        libroDesdeJson("""{"version": 99, "obras": []}""")
+    }
+}

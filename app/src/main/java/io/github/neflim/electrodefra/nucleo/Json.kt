@@ -1,0 +1,121 @@
+package io.github.neflim.electrodefra.nucleo
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import kotlin.math.roundToLong
+
+// El formato del archivo de datos. Si alguna vez cambia, se sube `version` y se
+// agrega acá cómo leer lo viejo.
+
+private const val VERSION_ACTUAL = 1
+
+/** Dos decimales alcanzan: es un centímetro. */
+private fun cm(valor: Double): Double = (valor * 100).roundToLong() / 100.0
+
+private fun JSONObject.longONull(nombre: String): Long? = if (isNull(nombre) || !has(nombre)) null else getLong(nombre)
+
+private inline fun <T> JSONArray.lista(leer: (JSONObject) -> T): List<T> = (0 until length()).map { leer(getJSONObject(it)) }
+
+fun Libro.aJson(): String {
+    val raiz = JSONObject()
+    raiz.put("version", VERSION_ACTUAL)
+    raiz.put("ultimoId", ultimoId)
+    raiz.put(
+        "tipos",
+        JSONArray(
+            tipos.map { t ->
+                JSONObject()
+                    .put("id", t.id)
+                    .put("nombre", t.nombre)
+                    .put("letra", t.letra)
+                    .put("color", t.color)
+                    .put("cuenta", t.cuenta)
+            },
+        ),
+    )
+    raiz.put("obras", JSONArray(obras.map { it.aJson() }))
+    return raiz.toString(2)
+}
+
+private fun Obra.aJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("nombre", nombre)
+    .put("direccion", direccion)
+    .put("creada", creada.toString())
+    .put(
+        "ambientes",
+        JSONArray(
+            ambientes.map { a ->
+                JSONObject()
+                    .put("id", a.id)
+                    .put("nombre", a.nombre)
+                    .put("x", cm(a.x))
+                    .put("y", cm(a.y))
+                    .put("ancho", cm(a.ancho))
+                    .put("alto", cm(a.alto))
+                    .put("circuito", a.circuito ?: JSONObject.NULL)
+            },
+        ),
+    )
+    .put(
+        "circuitos",
+        JSONArray(
+            circuitos.map { c ->
+                JSONObject().put("id", c.id).put("nombre", c.nombre).put("color", c.color).put("limite", c.limite)
+            },
+        ),
+    )
+    .put(
+        "puntos",
+        JSONArray(
+            puntos.map { p ->
+                JSONObject()
+                    .put("id", p.id)
+                    .put("tipo", p.tipo)
+                    .put("x", cm(p.x))
+                    .put("y", cm(p.y))
+                    .put("circuito", p.circuito ?: JSONObject.NULL)
+                    .put("nota", p.nota)
+            },
+        ),
+    )
+
+/** Lanza [Aviso] si el archivo es de una versión más nueva de la app. */
+fun libroDesdeJson(texto: String): Libro {
+    val raiz = JSONObject(texto)
+    val version = raiz.optInt("version", 0)
+    if (version > VERSION_ACTUAL) throw Aviso("Estos datos son de una versión más nueva de Electro Defra: actualizá la app")
+    if (version < 1 || !raiz.has("obras")) throw Aviso("Ese archivo no es una copia de Electro Defra")
+    val tipos = raiz.getJSONArray("tipos").lista { t ->
+        TipoPunto(t.getLong("id"), t.getString("nombre"), t.getString("letra"), t.getInt("color"), t.getBoolean("cuenta"))
+    }
+    val obras = raiz.getJSONArray("obras").lista { o ->
+        Obra(
+            id = o.getLong("id"),
+            nombre = o.getString("nombre"),
+            direccion = o.optString("direccion"),
+            creada = LocalDate.parse(o.getString("creada")),
+            ambientes = o.getJSONArray("ambientes").lista { a ->
+                Ambiente(
+                    a.getLong("id"), a.getString("nombre"),
+                    a.getDouble("x"), a.getDouble("y"), a.getDouble("ancho"), a.getDouble("alto"),
+                    a.longONull("circuito"),
+                )
+            },
+            circuitos = o.getJSONArray("circuitos").lista { c ->
+                Circuito(c.getLong("id"), c.getString("nombre"), c.getInt("color"), c.getInt("limite"))
+            },
+            puntos = o.getJSONArray("puntos").lista { p ->
+                Punto(p.getLong("id"), p.getLong("tipo"), p.getDouble("x"), p.getDouble("y"), p.longONull("circuito"), p.optString("nota"))
+            },
+        )
+    }
+    // Por si el archivo se armó a mano: que ningún id nuevo choque con uno existente.
+    val mayor = (
+        tipos.map { it.id } + obras.flatMap { o ->
+            listOf(o.id) + o.ambientes.map { it.id } + o.circuitos.map { it.id } + o.puntos.map { it.id }
+        }
+        ).maxOrNull() ?: 0
+    return Libro(version = VERSION_ACTUAL, ultimoId = maxOf(raiz.getLong("ultimoId"), mayor), tipos = tipos, obras = obras)
+}

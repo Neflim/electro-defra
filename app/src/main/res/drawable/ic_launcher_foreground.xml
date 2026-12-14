@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2"
+        android:scaleY="2"
+        android:translateX="30"
+        android:translateY="30">
+        <!-- Casa (Lucide «house», sin la puerta) -->
+        <path
+            android:pathData="M3,10a2,2 0 0 1 0.709,-1.528l7,-5.999a2,2 0 0 1 2.582,0l7,5.999A2,2 0 0 1 21,10v9a2,2 0 0 1 -2,2H5a2,2 0 0 1 -2,-2z"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.8" />
+        <!-- Rayo -->
+        <path
+            android:fillColor="#F5B942"
+            android:pathData="M13,8.5L8.5,14.25H11.75L10.75,18.5L15.5,12.5H12.25Z" />
+    </group>
+</vector>

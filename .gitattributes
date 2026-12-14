@@ -1,0 +1,5 @@
+# Los scripts de Windows se guardan tal cual (finales de línea CRLF).
+*.cmd -text
+*.ps1 -text
+# gradlew tiene que quedar con LF para que ande en GitHub Actions.
+gradlew text eol=lf

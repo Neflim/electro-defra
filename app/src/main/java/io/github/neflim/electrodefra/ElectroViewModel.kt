@@ -1,0 +1,443 @@
+package io.github.neflim.electrodefra
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import io.github.neflim.electrodefra.nucleo.Almacen
+import io.github.neflim.electrodefra.nucleo.Aviso
+import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
+import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
+import io.github.neflim.electrodefra.nucleo.Libro
+import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.aJson
+import io.github.neflim.electrodefra.nucleo.leerLimite
+import io.github.neflim.electrodefra.nucleo.leerMetros
+import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.ui.Vista
+import java.time.LocalDate
+
+enum class Pantalla { Obras, Obra, Ajustes }
+
+enum class Pestana { Plano, Circuitos, Resumen }
+
+/** Qué hace un toque en el plano: elegir lo que hay, o poner un punto de ese tipo. */
+sealed interface Modo {
+    data object Elegir : Modo
+    data class Poner(val tipo: Long) : Modo
+}
+
+/** Lo que está elegido en el plano. */
+sealed interface Seleccion {
+    data class DeAmbiente(val id: Long) : Seleccion
+    data class DePunto(val id: Long) : Seleccion
+}
+
+/** Lo que se puede borrar. Borrar pide un segundo toque de confirmación. */
+data class Borrable(val tipo: Tipo, val id: Long) {
+    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto }
+}
+
+/** Mensaje del último movimiento. `momento` distingue dos iguales seguidos. */
+data class Mensaje(val texto: String, val error: Boolean, val momento: Long = System.nanoTime())
+
+/** Nueva obra o cambiar una. */
+class FormObra {
+    var abierto by mutableStateOf(false)
+    var editando by mutableStateOf<Long?>(null)
+    var nombre by mutableStateOf("")
+    var direccion by mutableStateOf("")
+
+    fun cerrar() {
+        abierto = false
+        editando = null
+        nombre = ""
+        direccion = ""
+    }
+}
+
+class FormCircuito {
+    var abierto by mutableStateOf(false)
+    var editando by mutableStateOf<Long?>(null)
+    var nombre by mutableStateOf("")
+    var color by mutableStateOf(0)
+    var limite by mutableStateOf(LIMITE_INICIAL.toString())
+
+    fun cerrar() {
+        abierto = false
+        editando = null
+        nombre = ""
+        limite = LIMITE_INICIAL.toString()
+    }
+}
+
+class FormTipo {
+    var abierto by mutableStateOf(false)
+    var editando by mutableStateOf<Long?>(null)
+    var nombre by mutableStateOf("")
+    var letra by mutableStateOf("")
+    var color by mutableStateOf(0)
+    var cuenta by mutableStateOf(true)
+
+    fun cerrar() {
+        abierto = false
+        editando = null
+        nombre = ""
+        letra = ""
+        cuenta = true
+    }
+}
+
+class ElectroViewModel(app: Application) : AndroidViewModel(app) {
+    private val almacen = Almacen(app.filesDir)
+
+    var libro by mutableStateOf(Libro())
+        private set
+
+    /** Si no se pudieron leer los datos no se escribe nada encima. */
+    var errorDeCarga by mutableStateOf<String?>(null)
+        private set
+
+    var mensaje by mutableStateOf<Mensaje?>(null)
+    var pantalla by mutableStateOf(Pantalla.Obras)
+        private set
+    var obraId by mutableStateOf<Long?>(null)
+        private set
+    var pestana by mutableStateOf(Pestana.Plano)
+    var aConfirmar by mutableStateOf<Borrable?>(null)
+
+    /** Qué parte del plano se ve. Se arma de nuevo al abrir otra obra. */
+    var vista = Vista()
+        private set
+
+    var modo by mutableStateOf<Modo>(Modo.Elegir)
+    var seleccion by mutableStateOf<Seleccion?>(null)
+
+    val formObra = FormObra()
+    val formCircuito = FormCircuito()
+    val formTipo = FormTipo()
+
+    init {
+        try {
+            libro = almacen.cargar()
+        } catch (e: Exception) {
+            errorDeCarga = e.message ?: "No se pudieron leer los datos"
+        }
+    }
+
+    /** La obra abierta. */
+    val obra: Obra? get() = libro.obra(obraId)
+
+    private fun error(texto: String) {
+        mensaje = Mensaje(texto, true)
+    }
+
+    /** Aplica un cambio y lo guarda. Si algo falla, no cambia nada. */
+    private fun modificar(cambio: (Libro) -> Pair<Libro, String?>): Boolean {
+        aConfirmar = null
+        if (errorDeCarga != null) return false
+        return try {
+            val (nuevo, texto) = cambio(libro)
+            almacen.guardar(nuevo)
+            libro = nuevo
+            if (texto != null) mensaje = Mensaje(texto, false)
+            true
+        } catch (e: Aviso) {
+            error(e.message.orEmpty())
+            false
+        } catch (e: java.io.IOException) {
+            error("No se pudo guardar: ${e.message}")
+            false
+        }
+    }
+
+    // ---- Navegación ----
+
+    fun ir(destino: Pantalla) {
+        pantalla = destino
+        mensaje = null
+        aConfirmar = null
+        formObra.cerrar()
+        formCircuito.cerrar()
+        formTipo.cerrar()
+    }
+
+    fun abrirObra(id: Long) {
+        if (obraId != id) vista = Vista()
+        obraId = id
+        pestana = Pestana.Plano
+        modo = Modo.Elegir
+        seleccion = null
+        ir(Pantalla.Obra)
+    }
+
+    fun irA(p: Pestana) {
+        pestana = p
+        aConfirmar = null
+        formCircuito.cerrar()
+    }
+
+    /** El botón «atrás» del teléfono. Devuelve `false` si no hay adónde volver. */
+    fun volver(): Boolean {
+        when {
+            pantalla == Pantalla.Obra && seleccion != null -> seleccion = null
+            pantalla == Pantalla.Obra && modo != Modo.Elegir -> modo = Modo.Elegir
+            pantalla == Pantalla.Obra && pestana != Pestana.Plano -> irA(Pestana.Plano)
+            pantalla != Pantalla.Obras -> ir(Pantalla.Obras)
+            formObra.abierto -> formObra.cerrar()
+            else -> return false
+        }
+        return true
+    }
+
+    // ---- Obras ----
+
+    fun nuevaObra() {
+        formObra.cerrar()
+        formObra.abierto = true
+    }
+
+    fun editarObra(id: Long) {
+        val o = libro.obra(id) ?: return
+        formObra.abierto = true
+        formObra.editando = id
+        formObra.nombre = o.nombre
+        formObra.direccion = o.direccion
+        aConfirmar = null
+    }
+
+    fun guardarObra() {
+        val f = formObra
+        val id = f.editando
+        var nueva: Long? = null
+        val listo = modificar { l ->
+            if (id == null) {
+                val n = l.agregarObra(f.nombre, f.direccion, LocalDate.now())
+                nueva = n.obras.first().id
+                n to null
+            } else {
+                l.cambiarObra(id, f.nombre, f.direccion) to "Obra guardada"
+            }
+        }
+        if (!listo) return
+        f.cerrar()
+        // Una obra nueva se abre derecho en el plano, que es lo primero que se hace.
+        nueva?.let { abrirObra(it) }
+    }
+
+    // ---- Plano ----
+
+    fun elegirModo(m: Modo) {
+        modo = if (modo == m) Modo.Elegir else m
+        seleccion = null
+        aConfirmar = null
+    }
+
+    fun elegir(s: Seleccion?) {
+        seleccion = s
+        aConfirmar = null
+    }
+
+    /** Un ambiente nuevo en el centro de lo que se está viendo, ya elegido para acomodarlo. */
+    fun agregarAmbiente(cx: Double, cy: Double) {
+        val id = obraId ?: return
+        if (modificar { l -> l.agregarAmbiente(id, cx, cy) to "Arrastralo para moverlo, y la esquina para cambiar el tamaño" }) {
+            modo = Modo.Elegir
+            seleccion = Seleccion.DeAmbiente(libro.ultimoId)
+        }
+    }
+
+    fun moverAmbiente(ambiente: Long, x: Double, y: Double, ancho: Double, alto: Double) {
+        val id = obraId ?: return
+        modificar { l -> l.moverAmbiente(id, ambiente, x, y, ancho, alto) to null }
+    }
+
+    /** Lo que se escribe en el panel del ambiente. */
+    fun guardarAmbiente(ambiente: Long, nombre: String, ancho: String, alto: String): Boolean {
+        val id = obraId ?: return false
+        return modificar { l ->
+            val a = l.obra(id)?.ambiente(ambiente) ?: throw Aviso("Ese ambiente ya no existe")
+            l.cambiarAmbiente(id, ambiente, nombre, leerMetros(ancho, "ancho"), leerMetros(alto, "largo"), a.circuito) to "Ambiente guardado"
+        }
+    }
+
+    fun circuitoDeAmbiente(ambiente: Long, circuito: Long?) {
+        val id = obraId ?: return
+        modificar { l ->
+            val a = l.obra(id)?.ambiente(ambiente) ?: throw Aviso("Ese ambiente ya no existe")
+            l.cambiarAmbiente(id, ambiente, a.nombre, a.ancho, a.alto, circuito) to null
+        }
+    }
+
+    fun ponerPunto(x: Double, y: Double) {
+        val id = obraId ?: return
+        val tipo = (modo as? Modo.Poner)?.tipo ?: return
+        modificar { l ->
+            val nuevo = l.agregarPunto(id, tipo, x, y)
+            nuevo to avisoDeConteo(nuevo, nuevo.ultimoId)
+        }
+    }
+
+    /** «Toma en Circuito 1: 11 de 15». Así se ve el conteo sin salir del plano. */
+    private fun avisoDeConteo(l: Libro, punto: Long): String {
+        val o = l.obra(obraId) ?: return ""
+        val p = o.punto(punto) ?: return ""
+        val t = l.tipo(p.tipo) ?: return ""
+        val c = o.circuitoDe(p) ?: return if (t.cuenta) "${t.nombre} sin circuito: elegí uno para el ambiente" else t.nombre
+        val e = o.estados(l.tipos).first { it.circuito.id == c }
+        val conteo = "${e.circuito.nombre}: ${e.bocas} de ${e.circuito.limite}"
+        return when {
+            e.pasado -> {
+                val de = -e.libres
+                "${t.nombre} en $conteo. ¡Te pasaste por $de ${plural("boca", de)}!"
+            }
+            else -> "${t.nombre} en $conteo"
+        }
+    }
+
+    fun moverPunto(punto: Long, x: Double, y: Double) {
+        val id = obraId ?: return
+        modificar { l -> l.moverPunto(id, punto, x, y) to null }
+    }
+
+    fun cambiarPunto(punto: Long, tipo: Long? = null, circuito: Long? = -1, nota: String? = null) {
+        val id = obraId ?: return
+        modificar { l ->
+            val p = l.obra(id)?.punto(punto) ?: throw Aviso("Ese punto ya no existe")
+            val nuevo = l.cambiarPunto(
+                id, punto,
+                tipo ?: p.tipo,
+                if (circuito == -1L) p.circuito else circuito,
+                nota ?: p.nota,
+            )
+            nuevo to if (nota != null) "Nota guardada" else avisoDeConteo(nuevo, punto)
+        }
+    }
+
+    // ---- Circuitos ----
+
+    fun nuevoCircuito() {
+        val o = obra ?: return
+        formCircuito.cerrar()
+        formCircuito.abierto = true
+        formCircuito.nombre = "Circuito ${o.circuitos.size + 1}"
+        formCircuito.color = o.circuitos.size % CANTIDAD_COLORES
+        aConfirmar = null
+    }
+
+    fun editarCircuito(id: Long) {
+        val c = obra?.circuito(id) ?: return
+        formCircuito.abierto = true
+        formCircuito.editando = id
+        formCircuito.nombre = c.nombre
+        formCircuito.color = c.color
+        formCircuito.limite = c.limite.toString()
+        aConfirmar = null
+    }
+
+    fun guardarCircuito() {
+        val id = obraId ?: return
+        val f = formCircuito
+        val editando = f.editando
+        val listo = modificar { l ->
+            val limite = leerLimite(f.limite)
+            if (editando == null) {
+                l.agregarCircuito(id, f.nombre, f.color, limite) to "Circuito agregado: ${f.nombre.trim()}"
+            } else {
+                l.cambiarCircuito(id, editando, f.nombre, f.color, limite) to "Circuito guardado"
+            }
+        }
+        if (listo) f.cerrar()
+    }
+
+    // ---- Tipos de punto ----
+
+    fun nuevoTipo() {
+        formTipo.cerrar()
+        formTipo.abierto = true
+        formTipo.color = libro.tipos.size % CANTIDAD_COLORES
+        aConfirmar = null
+    }
+
+    fun editarTipo(id: Long) {
+        val t = libro.tipo(id) ?: return
+        formTipo.abierto = true
+        formTipo.editando = id
+        formTipo.nombre = t.nombre
+        formTipo.letra = t.letra
+        formTipo.color = t.color
+        formTipo.cuenta = t.cuenta
+        aConfirmar = null
+    }
+
+    fun guardarTipo() {
+        val f = formTipo
+        val editando = f.editando
+        val listo = modificar { l ->
+            if (editando == null) {
+                l.agregarTipo(f.nombre, f.letra, f.color, f.cuenta) to "Tipo agregado: ${f.nombre.trim()}"
+            } else {
+                l.cambiarTipo(editando, f.nombre, f.letra, f.color, f.cuenta) to "Tipo guardado"
+            }
+        }
+        if (listo) f.cerrar()
+    }
+
+    // ---- Borrar ----
+
+    fun borrar(que: Borrable) {
+        val id = obraId
+        val listo = modificar { l ->
+            when (que.tipo) {
+                Borrable.Tipo.Obra -> l.borrarObra(que.id)
+                Borrable.Tipo.Ambiente -> l.borrarAmbiente(id ?: return@modificar l to null, que.id)
+                Borrable.Tipo.Punto -> l.borrarPunto(id ?: return@modificar l to null, que.id)
+                Borrable.Tipo.Circuito -> l.borrarCircuito(id ?: return@modificar l to null, que.id)
+                Borrable.Tipo.TipoPunto -> l.borrarTipo(que.id)
+            } to "Borrado"
+        }
+        if (!listo) return
+        when (que.tipo) {
+            Borrable.Tipo.Obra -> formObra.cerrar()
+            Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> seleccion = null
+            Borrable.Tipo.Circuito -> formCircuito.cerrar()
+            Borrable.Tipo.TipoPunto -> {
+                formTipo.cerrar()
+                if ((modo as? Modo.Poner)?.tipo == que.id) modo = Modo.Elegir
+            }
+        }
+    }
+
+    // ---- Archivos ----
+
+    fun guardarCopia(uri: Uri) {
+        try {
+            val salida = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                ?: return error("No se pudo abrir el archivo")
+            salida.use { it.write(libro.aJson().toByteArray()) }
+            mensaje = Mensaje("Copia guardada", false)
+        } catch (e: Exception) {
+            error("No se pudo guardar el archivo: ${e.message}")
+        }
+    }
+
+    fun restaurarCopia(uri: Uri) {
+        try {
+            val entrada = getApplication<Application>().contentResolver.openInputStream(uri)
+                ?: return error("No se pudo abrir el archivo")
+            val texto = entrada.use { it.readBytes().decodeToString() }.removePrefix("﻿")
+            libro = almacen.restaurar(texto)
+            errorDeCarga = null
+            obraId = null
+            seleccion = null
+            modo = Modo.Elegir
+            mensaje = Mensaje("Copia restaurada", false)
+        } catch (e: Aviso) {
+            error(e.message.orEmpty())
+        } catch (e: Exception) {
+            error("No se pudo restaurar: ${e.message}")
+        }
+    }
+}

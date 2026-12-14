@@ -1,0 +1,80 @@
+<p align="center">
+  <img src="docs/icono.png" alt="Electro Defra" width="120" height="120" />
+</p>
+
+<h1 align="center">Electro Defra</h1>
+
+<p align="center">
+  App de Android para relevar instalaciones eléctricas: dibujás el plano de la casa con
+  rectángulos, marcás tomas, luces y térmicas, y te avisa cuando un circuito se pasa de bocas.
+  Sin cuentas ni internet: todo queda en el celular.
+</p>
+
+## Instalar
+
+1. Desde el celular, entrá a **Releases** y bajá `electro-defra.apk` del release más nuevo.
+2. Abrilo. Android te va a pedir permiso para instalar apps desde el navegador: aceptalo.
+
+## Cómo se usa
+
+1. **Nueva obra:** el nombre (por ejemplo, el del cliente) y, si querés, la dirección.
+2. **Plano:** tocá **Ambiente** y aparece un rectángulo. Arrastralo para moverlo y arrastrá la
+   esquina de abajo a la derecha para cambiarle el tamaño (se acomoda de a 25 cm). Con el lápiz le
+   ponés nombre y medidas exactas. Con dos dedos acercás y alejás.
+3. **Circuito de cada ambiente:** tocá el ambiente y elegí el circuito. Los puntos que pongas
+   adentro van a ese circuito.
+4. **Puntos:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y tocá el plano
+   para ir poniéndolos. Cada vez que ponés uno, la app muestra cómo va el circuito
+   («Toma en Circuito 1: 11 de 15»).
+5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
+   (se pasó).
+6. **Resumen:** lo que hay en cada ambiente y en toda la obra. **Compartir resumen** lo manda
+   como texto por WhatsApp o donde quieras.
+
+### Cómo cuenta
+
+- Cada circuito tiene su **límite de bocas**: arranca en 15 y se cambia en cada uno.
+- Suman las luces, las tomas y las tomas especiales. Las térmicas y las llaves se dibujan pero no
+  suman. En **Ajustes → Tipos de punto** cambiás eso, los colores y las letras, o agregás tipos.
+- Un ambiente adentro de otro (la cocina dentro del sector 2) toma el circuito del de afuera,
+  salvo que le elijas uno propio.
+- A un punto suelto se le puede elegir otro circuito (por ejemplo, la toma de la heladera). En el
+  plano se marca con un puntito blanco.
+- Si movés un ambiente, se lleva sus puntos y los ambientes que tiene adentro.
+
+## Dónde están los datos
+
+En la carpeta privada de la app, en un archivo `datos.json`. Antes del primer cambio de cada día
+se guarda una copia aparte. En **Ajustes → Copia de seguridad** podés guardar una copia (por
+ejemplo en Drive) y restaurarla en otro teléfono.
+
+## Compilar
+
+```sh
+./gradlew testDebugUnitTest assembleRelease
+```
+
+Cada push a `main` compila, corre las pruebas y publica un release nuevo con el APK
+(`.github/workflows/release.yml`).
+
+### Clave de firma
+
+Android solo actualiza una app si la versión nueva está firmada con la misma clave que la
+anterior. Sin una clave propia, cada release se firma con una temporal y para actualizar hay que
+desinstalar.
+
+Se puede usar la misma clave que Cuentas Claras. En GitHub: **Settings → Secrets and variables →
+Actions → New repository secret**:
+
+| Nombre | Valor |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | el mismo que en Cuentas Claras |
+| `ANDROID_KEYSTORE_PASSWORD` | el mismo que en Cuentas Claras |
+| `ANDROID_KEY_ALIAS` | `cuentasclaras` (si hiciste una clave nueva con otro alias, ese alias) |
+
+## Créditos
+
+- Diseño igual al de [Cuentas Claras](https://github.com/Neflim/cuentas-claras) y la
+  [Mezcladora](https://github.com/Neflim/mezcladora).
+- Íconos de [Lucide](https://lucide.dev) (licencia ISC).
+- Hecha con ayuda de Claude.
