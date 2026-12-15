@@ -47,6 +47,11 @@ fun Libro.aJson(): String {
         ),
     )
     raiz.put("obras", JSONArray(obras.map { it.aJson() }))
+    val preciosObj = JSONObject().put("diaTrabajo", precios.diaTrabajo)
+    val matsObj = JSONObject()
+    for ((k, v) in precios.materiales.toSortedMap()) matsObj.put(k, v)
+    preciosObj.put("materiales", matsObj)
+    raiz.put("precios", preciosObj)
     return raiz.toString(2)
 }
 
@@ -126,6 +131,13 @@ private fun Obra.aJson(): JSONObject = JSONObject()
         } ?: JSONObject.NULL,
     )
     .put("avisosIgnorados", JSONArray(avisosIgnorados.sorted()))
+    .put(
+        "presupuesto",
+        JSONObject()
+            .put("dias", presupuesto.diasTrabajo)
+            .put("ajuste", presupuesto.ajustePorcentaje)
+            .put("validoHasta", presupuesto.validoHasta?.toString() ?: JSONObject.NULL),
+    )
 
 /** Lanza [Aviso] si el archivo es de una versión más nueva de la app. */
 fun libroDesdeJson(texto: String): Libro {
@@ -212,13 +224,36 @@ fun libroDesdeJson(texto: String): Libro {
             avisosIgnorados = o.optJSONArray("avisosIgnorados")?.let { arr ->
                 (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }.toSet()
             }.orEmpty(),
+            // En versiones 1..7 no existía presupuesto: queda con sus valores iniciales.
+            presupuesto = o.optJSONObject("presupuesto")?.let { pr ->
+                val validoStr = if (pr.isNull("validoHasta") || !pr.has("validoHasta")) null else pr.optString("validoHasta", "")
+                val valido = validoStr?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
+                DatosPresupuesto(
+                    diasTrabajo = pr.optDouble("dias", 1.0),
+                    ajustePorcentaje = pr.optInt("ajuste", 0),
+                    validoHasta = valido,
+                )
+            } ?: DatosPresupuesto(),
         )
     }
+    val precios = raiz.optJSONObject("precios")?.let { pr ->
+        val mapa = LinkedHashMap<String, Long>()
+        val mats = pr.optJSONObject("materiales")
+        if (mats != null) {
+            val claves = mats.keys()
+            while (claves.hasNext()) {
+                val k = claves.next()
+                val v = mats.optLong(k, 0L)
+                if (v > 0L) mapa[k] = v
+            }
+        }
+        Precios(diaTrabajo = pr.optLong("diaTrabajo", 0L), materiales = mapa)
+    } ?: Precios()
     // Por si el archivo se armó a mano: que ningún id nuevo choque con uno existente.
     val mayor = (
         tipos.map { it.id } + obras.flatMap { o ->
             listOf(o.id) + o.ambientes.map { it.id } + o.disyuntores.map { it.id } + o.circuitos.map { it.id } + o.puntos.map { it.id }
         }
         ).maxOrNull() ?: 0
-    return Libro(version = VERSION_ACTUAL, ultimoId = maxOf(raiz.getLong("ultimoId"), mayor), tipos = tipos, obras = obras)
+    return Libro(version = VERSION_ACTUAL, ultimoId = maxOf(raiz.getLong("ultimoId"), mayor), tipos = tipos, obras = obras, precios = precios)
 }

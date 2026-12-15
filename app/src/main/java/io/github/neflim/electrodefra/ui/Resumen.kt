@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -35,15 +36,21 @@ import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.avisosActivos
 import io.github.neflim.electrodefra.nucleo.avisosOcultos
+import io.github.neflim.electrodefra.nucleo.calcularPresupuesto
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.formatearFecha
+import io.github.neflim.electrodefra.nucleo.formatoDias
 import io.github.neflim.electrodefra.nucleo.materialesDeObra
 import io.github.neflim.electrodefra.nucleo.metros
+import io.github.neflim.electrodefra.nucleo.pesos
 import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.nucleo.textoMateriales
 import io.github.neflim.electrodefra.nucleo.textoResumen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import kotlin.math.roundToLong
 
 @Composable
 fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
@@ -131,6 +138,7 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
         if (obra.avisosActivos(tipos).isNotEmpty() || obra.avisosOcultos(tipos).isNotEmpty()) {
             item { TarjetaAvisos(vm, obra) }
         }
+        item { TarjetaPresupuesto(vm, obra) }
         if (materiales.isNotEmpty()) {
             item {
                 val c = colores
@@ -272,5 +280,125 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
+    val c = colores
+    val calc = obra.calcularPresupuesto(vm.libro.tipos, vm.libro.precios)
+    val p = obra.presupuesto
+    val diasInicial = remember(obra.id, p.diasTrabajo) {
+        val dec = (p.diasTrabajo * 10).roundToLong()
+        if (dec % 10L == 0L) (dec / 10L).toString() else "${dec / 10L},${dec % 10L}"
+    }
+    var dias by remember(obra.id, p.diasTrabajo) { mutableStateOf(diasInicial) }
+    var ajuste by remember(obra.id, p.ajustePorcentaje) { mutableStateOf(p.ajustePorcentaje.toString()) }
+    var validoHasta by remember(obra.id, p.validoHasta) { mutableStateOf(formatearFecha(p.validoHasta)) }
+    val cambioPendiente = dias != diasInicial || ajuste != p.ajustePorcentaje.toString() || validoHasta != formatearFecha(p.validoHasta)
+    val guardar = { vm.guardarPresupuesto(dias, ajuste, validoHasta) }
+
+    Tarjeta {
+        Titulo("Presupuesto")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ConEtiqueta("Días de trabajo", Modifier.weight(1f)) {
+                Campo(dias, { dias = it }, "1", "presupuesto-dias", Modifier.fillMaxWidth(), numerico = true)
+            }
+            ConEtiqueta("Ajuste (%)", Modifier.weight(1f)) {
+                Campo(
+                    ajuste,
+                    { ajuste = it.filter { ch -> ch.isDigit() || ch == '-' || ch == '+' }.take(4) },
+                    "0 o -10",
+                    "presupuesto-ajuste",
+                    Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        ConEtiqueta("Válido hasta (dd/mm/aaaa)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Campo(
+                    validoHasta,
+                    { validoHasta = it },
+                    "Opcional",
+                    "presupuesto-validez",
+                    Modifier.weight(1f),
+                    alTerminar = { guardar() },
+                )
+                Boton("+15 d", {
+                    val nueva = formatearFecha(LocalDate.now().plusDays(15))
+                    validoHasta = nueva
+                    vm.guardarPresupuesto(dias, ajuste, nueva)
+                })
+                Boton("+30 d", {
+                    val nueva = formatearFecha(LocalDate.now().plusDays(30))
+                    validoHasta = nueva
+                    vm.guardarPresupuesto(dias, ajuste, nueva)
+                })
+            }
+        }
+        if (cambioPendiente) {
+            BotonPrincipal("Guardar presupuesto", { guardar() })
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.superficie)
+                .border(1.dp, c.borde, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilaMonto("Materiales", pesos(calc.totalMateriales), c.texto)
+            FilaMonto(
+                "Mano de obra (${formatoDias(calc.diasTrabajo)} × ${pesos(calc.precioDia)})",
+                pesos(calc.totalManoDeObra),
+                c.texto,
+            )
+            if (calc.ajustePorcentaje != 0) {
+                val signo = if (calc.ajustePorcentaje > 0) "+" else ""
+                FilaMonto("Ajuste ($signo${calc.ajustePorcentaje}%)", pesos(calc.montoAjuste), c.gris)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Total estimado", color = c.texto, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    pesos(calc.totalGeneral),
+                    color = c.acento,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+        }
+
+        if (calc.precioDia == 0L || calc.sinPrecio > 0) {
+            val faltan = buildList {
+                if (calc.precioDia == 0L) add("el valor por día")
+                if (calc.sinPrecio > 0) add("${calc.sinPrecio} ${if (calc.sinPrecio == 1) "material" else "materiales"}")
+            }.joinToString(" y ")
+            Nota("Falta cargar precio de $faltan en Ajustes → Precios.", color = c.aviso)
+        }
+    }
+}
+
+@Composable
+private fun FilaMonto(etiqueta: String, monto: String, colorTexto: Color) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(etiqueta, Modifier.weight(1f), color = colorTexto, fontSize = 13.sp)
+        Text(
+            monto,
+            color = colorTexto,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
     }
 }

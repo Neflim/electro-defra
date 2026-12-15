@@ -15,17 +15,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.BuildConfig
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.nucleo.catalogoMateriales
+import io.github.neflim.electrodefra.nucleo.pesos
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -91,6 +99,7 @@ fun PantallaAjustes(vm: ElectroViewModel) {
                     }
                 }
             }
+            item { TarjetaPrecios(vm) }
             item {
                 Tarjeta {
                     Titulo("Copia de seguridad")
@@ -190,6 +199,119 @@ private fun FormularioTipo(vm: ElectroViewModel) {
         if (editando != null) {
             val b = Borrable(Borrable.Tipo.TipoPunto, editando)
             BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+        }
+    }
+}
+
+@Composable
+private fun TarjetaPrecios(vm: ElectroViewModel) {
+    val c = colores
+    val precios = vm.libro.precios
+    val catalogo = vm.libro.catalogoMateriales()
+    var diaTexto by remember(precios.diaTrabajo) {
+        mutableStateOf(if (precios.diaTrabajo > 0L) precios.diaTrabajo.toString() else "")
+    }
+    var editandoMaterial by remember { mutableStateOf<String?>(null) }
+    var precioMaterialTexto by remember { mutableStateOf("") }
+    var verMateriales by remember { mutableStateOf(false) }
+
+    Tarjeta {
+        Titulo("Precios (para presupuestos)")
+        Nota("Cargá tu valor por día de trabajo y el precio en pesos de cada material. Todo es editable.")
+        ConEtiqueta("Mano de obra por día ($)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Campo(
+                    diaTexto,
+                    { diaTexto = it.filter { ch -> ch.isDigit() }.take(9) },
+                    "Ej: 80000",
+                    "precio-dia",
+                    Modifier.weight(1f),
+                    numerico = true,
+                    alTerminar = { vm.guardarPrecioDia(diaTexto) },
+                )
+                BotonPrincipal("Guardar", { vm.guardarPrecioDia(diaTexto) })
+            }
+        }
+        val conPrecio = catalogo.count { (nombre, _) -> precios.precioDe(nombre) > 0L }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { verMateriales = !verMateriales }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Precios de materiales", color = c.texto, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Nota("$conPrecio de ${catalogo.size} con precio cargado")
+            }
+            Text(
+                if (verMateriales) "Ocultar" else "Editar",
+                color = c.acento,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (verMateriales) {
+            val forma = RoundedCornerShape(10.dp)
+            for ((nombre, unidad) in catalogo) {
+                val actual = precios.precioDe(nombre)
+                if (editandoMaterial == nombre) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(forma)
+                            .background(c.superficie)
+                            .border(1.dp, c.acento, forma)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("$nombre (por $unidad)", color = c.texto, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Campo(
+                                precioMaterialTexto,
+                                { precioMaterialTexto = it.filter { ch -> ch.isDigit() }.take(9) },
+                                "Precio en pesos",
+                                "precio-material-input",
+                                Modifier.weight(1f),
+                                numerico = true,
+                                alTerminar = {
+                                    if (vm.guardarPrecioMaterial(nombre, precioMaterialTexto)) editandoMaterial = null
+                                },
+                            )
+                            BotonPrincipal("OK", {
+                                if (vm.guardarPrecioMaterial(nombre, precioMaterialTexto)) editandoMaterial = null
+                            })
+                            BotonIcono(Iconos.Cerrar, "Cancelar", { editandoMaterial = null }, c.gris)
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(forma)
+                            .background(c.superficie)
+                            .border(1.dp, c.borde, forma)
+                            .clickable {
+                                editandoMaterial = nombre
+                                precioMaterialTexto = if (actual > 0L) actual.toString() else ""
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(nombre, Modifier.weight(1f), color = c.texto, fontSize = 13.sp)
+                        Text(
+                            if (actual > 0L) "${pesos(actual)} / $unidad" else "Sin precio",
+                            color = if (actual > 0L) c.texto else c.gris,
+                            fontSize = 13.sp,
+                            fontWeight = if (actual > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
         }
     }
 }

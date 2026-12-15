@@ -1110,4 +1110,58 @@ class ObraTest {
         assertEquals(12.5, vuelta.obra(obra)!!.circuito(c1)!!.largoMetros!!, 0.0)
         assertTrue(vuelta.obra(obra)!!.textoMateriales(vuelta.tipos).contains("Caño corrugado: 33 m"))
     }
+
+    @Test
+    fun presupuestoCalculaRedondeosEnPesosYPersisteEnJson() {
+        var (l, obra, c1) = conObra()
+        l = l.cambiarObra(obra, "Casa de Pérez", "Calle 123", EstadoObra.Presupuestada, "Juan", "11 5555")
+        l = l.cambiarCircuito(obra, c1, "Tomas", 2, 15, TipoCircuito.Tomas, 16)
+        l = l.agregarPunto(obra, luz, 1.0, 1.0) // 1 Caja octogonal + 1 Portalámpara
+
+        // Precios en pesos enteros.
+        l = l.cambiarPrecioDia(75001L)
+        l = l.cambiarPrecioMaterial("Caja octogonal", 1250L)
+        l = l.cambiarPrecioMaterial("Portalámpara", 1750L)
+        l = l.cambiarPrecioMaterial("Térmica bipolar 16A", 12000L)
+
+        // 1,5 días × $75.001 = $112.501,5 → redondea a $112.502 (entero sin centavos).
+        // Materiales = 1250 + 1750 + 12000 = 15000.
+        // Subtotal = 127.502. Ajuste +7% = 8925,14 → redondea a 8925. Total = 136.427.
+        val validez = LocalDate.of(2026, 12, 30)
+        l = l.cambiarPresupuesto(obra, diasTrabajo = 1.5, ajustePorcentaje = 7, validoHasta = validez)
+
+        val calc = l.obra(obra)!!.calcularPresupuesto(l.tipos, l.precios)
+        assertEquals(15000L, calc.totalMateriales)
+        assertEquals(112502L, calc.totalManoDeObra)
+        assertEquals(127502L, calc.subtotal)
+        assertEquals(8925L, calc.montoAjuste)
+        assertEquals(136427L, calc.totalGeneral)
+        assertEquals(0, calc.sinPrecio)
+
+        // Descuento negativo (-10%) también redondea sin centavos y no baja de 0.
+        val conDesc = l.cambiarPresupuesto(obra, diasTrabajo = 1.0, ajustePorcentaje = -10, validoHasta = null)
+        val cDesc = conDesc.obra(obra)!!.calcularPresupuesto(conDesc.tipos, conDesc.precios)
+        assertEquals(90001L, cDesc.subtotal) // 15000 + 75001
+        assertEquals(-9000L, cDesc.montoAjuste)
+        assertEquals(81001L, cDesc.totalGeneral)
+
+        // Formato argentino en pesos sin centavos.
+        assertEquals("$ 0", pesos(0L))
+        assertEquals("$ 136.427", pesos(136427L))
+        assertEquals("- $ 9.000", pesos(-9000L))
+        assertEquals(45000L, leerPesos("$ 45.000"))
+
+        // Ida y vuelta por JSON v8 conserva precios y datos del presupuesto.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        assertEquals(75001L, vuelta.precios.diaTrabajo)
+        assertEquals(1250L, vuelta.precios.precioDe("caja octogonal"))
+        assertEquals(validez, vuelta.obra(obra)!!.presupuesto.validoHasta)
+        assertEquals(7, vuelta.obra(obra)!!.presupuesto.ajustePorcentaje)
+
+        // Texto de presupuesto listo para WhatsApp.
+        val texto = vuelta.obra(obra)!!.textoPresupuesto(vuelta.tipos, vuelta.precios, hoy)
+        assertTrue(texto, texto.contains("TOTAL: $ 136.427"))
+        assertTrue(texto, texto.contains("Válido hasta: 30/12/2026"))
+    }
 }

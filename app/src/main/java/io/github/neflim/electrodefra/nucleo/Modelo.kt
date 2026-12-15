@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 7
+const val VERSION_DATOS = 8
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -215,6 +215,8 @@ data class Obra(
     val fondo: FondoPlano? = null,
     /** Claves de avisos que la persona decidió ignorar en esta obra. */
     val avisosIgnorados: Set<String> = emptySet(),
+    /** Días de trabajo, ajuste % y validez del presupuesto de esta obra. */
+    val presupuesto: DatosPresupuesto = DatosPresupuesto(),
 ) {
     fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
     fun disyuntor(id: Long?): Disyuntor? = disyuntores.firstOrNull { it.id == id }
@@ -341,6 +343,7 @@ data class Libro(
     val ultimoId: Long = TIPOS_INICIALES.maxOf { it.id },
     val tipos: List<TipoPunto> = TIPOS_INICIALES,
     val obras: List<Obra> = emptyList(),
+    val precios: Precios = Precios(),
 ) {
     fun obra(id: Long?): Obra? = obras.firstOrNull { it.id == id }
     fun tipo(id: Long): TipoPunto? = tipos.firstOrNull { it.id == id }
@@ -428,6 +431,42 @@ data class Libro(
 
     fun reactivarAviso(obraId: Long, clave: String): Libro =
         conObra(obraId) { it.copy(avisosIgnorados = it.avisosIgnorados - clave) }
+
+    // ---- Precios y presupuesto ----
+
+    fun cambiarPrecioDia(pesosPorDia: Long): Libro {
+        if (pesosPorDia < 0L || pesosPorDia > 100_000_000L) {
+            throw Aviso("El valor del día tiene que estar entre $ 0 y $ 100.000.000")
+        }
+        return copy(precios = precios.copy(diaTrabajo = pesosPorDia))
+    }
+
+    fun cambiarPrecioMaterial(nombreMaterial: String, precio: Long): Libro {
+        val clave = claveMaterial(nombreMaterial)
+        if (clave.isEmpty()) throw Aviso("Falta el nombre del material")
+        if (precio < 0L || precio > 100_000_000L) {
+            throw Aviso("El precio tiene que estar entre $ 0 y $ 100.000.000")
+        }
+        val nuevos = if (precio == 0L) precios.materiales - clave else precios.materiales + (clave to precio)
+        return copy(precios = precios.copy(materiales = nuevos))
+    }
+
+    fun cambiarPresupuesto(
+        obraId: Long,
+        diasTrabajo: Double,
+        ajustePorcentaje: Int,
+        validoHasta: LocalDate?,
+    ): Libro {
+        if (diasTrabajo.isNaN() || diasTrabajo < 0.0 || diasTrabajo > 365.0) {
+            throw Aviso("Los días de trabajo tienen que estar entre 0 y 365")
+        }
+        if (ajustePorcentaje !in -90..300) {
+            throw Aviso("El ajuste tiene que estar entre -90% y 300%")
+        }
+        return conObra(obraId) {
+            it.copy(presupuesto = DatosPresupuesto(diasTrabajo, ajustePorcentaje, validoHasta))
+        }
+    }
 
     // ---- Ambientes ----
 

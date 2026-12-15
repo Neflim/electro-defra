@@ -20,10 +20,14 @@ import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
+import io.github.neflim.electrodefra.nucleo.leerAjustePorcentaje
 import io.github.neflim.electrodefra.nucleo.leerAmperaje
+import io.github.neflim.electrodefra.nucleo.leerDias
+import io.github.neflim.electrodefra.nucleo.leerFechaOpcional
 import io.github.neflim.electrodefra.nucleo.leerLargoOpcional
 import io.github.neflim.electrodefra.nucleo.leerLimite
 import io.github.neflim.electrodefra.nucleo.leerMetros
+import io.github.neflim.electrodefra.nucleo.leerPesos
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.ui.ModoTema
@@ -746,6 +750,30 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     fun reactivarAviso(clave: String) {
         val id = obraId ?: return
         modificar(registrarHistorial = true) { l -> l.reactivarAviso(id, clave) to "Aviso vuelto a mostrar" }
+    }
+
+    // ---- Precios y presupuesto ----
+
+    fun guardarPrecioDia(texto: String): Boolean =
+        modificar { l ->
+            val valor = leerPesos(texto, "valor por día")
+            l.cambiarPrecioDia(valor) to "Valor por día guardado"
+        }
+
+    fun guardarPrecioMaterial(material: String, texto: String): Boolean =
+        modificar { l ->
+            val valor = leerPesos(texto, "precio de $material")
+            l.cambiarPrecioMaterial(material, valor) to "Precio guardado"
+        }
+
+    fun guardarPresupuesto(diasTexto: String, ajusteTexto: String, validoHastaTexto: String): Boolean {
+        val id = obraId ?: return false
+        return modificar(registrarHistorial = true) { l ->
+            val dias = leerDias(diasTexto)
+            val ajuste = leerAjustePorcentaje(ajusteTexto)
+            val validoHasta = leerFechaOpcional(validoHastaTexto)
+            l.cambiarPresupuesto(id, dias, ajuste, validoHasta) to "Presupuesto actualizado"
+        }
     }
 
     // ---- Circuitos ----
