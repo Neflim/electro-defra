@@ -1276,4 +1276,54 @@ class ObraTest {
         val sinP1 = vuelta.borrarPunto(obra, p1)
         assertTrue(sinP1.obra(obra)!!.tramos.isEmpty())
     }
+
+    @Test
+    fun puertasAlturaPisoTechoYCotasDePuntoYJson() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 2.0, 1.5, ancho = 4.0, alto = 3.0) // 0..4 x 0..3
+        val living = l.ultimoId
+        l = l.cambiarAmbiente(obra, living, "Living", 4.0, 3.0, c1, alturaTecho = 2.6, conservarAlturaTecho = false)
+        l = l.agregarPuerta(obra, living, LadoPared.Arriba, posicion = 1.5, ancho = 0.8)
+        val puertaId = l.ultimoId
+
+        l = l.agregarPunto(obra, toma, 0.6, 0.8)
+        val pToma = l.ultimoId
+        l = l.cambiarPunto(obra, pToma, toma, null, "TV", alturaPiso = 0.3, conservarAltura = false)
+        l = l.agregarPunto(obra, llave, 1.6, 0.8)
+        val pLlave = l.ultimoId
+        l = l.agregarTramo(obra, pToma, pLlave, listOf(ColorCable.Marron, ColorCable.Azul))
+
+        val o = l.obra(obra)!!
+        val cotas = o.cotasDePunto(o.punto(pToma)!!)
+        assertEquals(living, cotas.ambiente?.id)
+        assertEquals(LadoPared.Izquierda, cotas.paredHorizontal)
+        assertEquals(0.6, cotas.distParedHorizontal!!, 0.001)
+        assertEquals(LadoPared.Arriba, cotas.paredVertical)
+        assertEquals(0.8, cotas.distParedVertical!!, 0.001)
+        assertEquals(1.0, cotas.distEsquina!!, 0.001) // hypot(0.6, 0.8) = 1.0
+        assertEquals("esquina sup. izq.", cotas.etiquetaEsquina)
+        // Puerta va de x=1.5..2.3 en y=0; el extremo más cercano a (0.6, 0.8) es (1.5, 0.0).
+        assertEquals(kotlin.math.hypot(0.9, 0.8), cotas.distPuerta!!, 0.001)
+        assertEquals(0.3, cotas.alturaPiso!!, 0.001)
+        assertEquals(2.6, cotas.alturaTecho!!, 0.001)
+        assertEquals(2.3, cotas.distTecho!!, 0.001)
+        assertEquals(1, cotas.conexiones.size)
+        assertEquals(1.0, cotas.conexiones.single().distanciaMetros, 0.001)
+
+        // Ida y vuelta por JSON v9 conserva puertas y alturas.
+        val vuelta = libroDesdeJson(l.aJson())
+        val oVuelta = vuelta.obra(obra)!!
+        assertEquals(2.6, oVuelta.ambiente(living)!!.alturaTecho!!, 0.001)
+        assertEquals(0.3, oVuelta.punto(pToma)!!.alturaPiso!!, 0.001)
+        assertEquals(puertaId, oVuelta.puertas.single().id)
+
+        // Duplicar ambiente copia sus puertas; achicar ambiente ajusta la puerta dentro de la pared.
+        val dup = vuelta.duplicarAmbiente(obra, living)
+        assertEquals(2, dup.obra(obra)!!.puertas.size)
+        val chico = vuelta.cambiarAmbiente(obra, living, "Living", 1.8, 3.0, c1)
+        assertEquals(1.0, chico.obra(obra)!!.puertas.single().posicion, 0.001)
+
+        // Borrar ambiente borra sus puertas.
+        assertTrue(vuelta.borrarAmbiente(obra, living).obra(obra)!!.puertas.isEmpty())
+    }
 }

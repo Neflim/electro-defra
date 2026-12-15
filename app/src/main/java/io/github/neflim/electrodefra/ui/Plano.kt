@@ -95,18 +95,23 @@ import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.Circuito
 import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.FondoPlano
+import io.github.neflim.electrodefra.nucleo.LadoPared
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.Puerta
 import io.github.neflim.electrodefra.nucleo.Punto
 import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.TramoCable
+import io.github.neflim.electrodefra.nucleo.cotasDePunto
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
 import io.github.neflim.electrodefra.nucleo.distanciaPlantaDeTramo
 import io.github.neflim.electrodefra.nucleo.distanciaPuntoASegmento
 import io.github.neflim.electrodefra.nucleo.engancharAlMover
 import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
+import io.github.neflim.electrodefra.nucleo.largoPared
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.redondear
+import io.github.neflim.electrodefra.nucleo.segmentoEn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -258,6 +263,7 @@ private class DatosDibujoPlano(
     val ambientesOrdenados: List<Ambiente>,
     val circuitosPorId: Map<Long, Circuito>,
     val circuitoPorAmbiente: Map<Long, Long?>,
+    val puertasPorAmbiente: Map<Long, List<Puerta>>,
     val tiposPorId: Map<Long, TipoPunto>,
     val puntosPorId: Map<Long, Punto>,
     val circuitoPorPunto: Map<Long, Long?>,
@@ -357,6 +363,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             ambientesOrdenados = obra.ambientes.sortedByDescending { it.superficie },
             circuitosPorId = circuitosPorId,
             circuitoPorAmbiente = circPorAmb,
+            puertasPorAmbiente = obra.puertas.groupBy { it.ambienteId },
             tiposPorId = tiposPorId,
             puntosPorId = obra.puntos.associateBy { it.id },
             circuitoPorPunto = circPorPunto,
@@ -844,6 +851,56 @@ private fun DrawScope.dibujarPlano(
                 },
             ),
         )
+        // Puertas dibujadas sobre las paredes de este ambiente (vano + hoja abierta + arco de barrido).
+        val puertasAmb = datos.puertasPorAmbiente[original.id].orEmpty()
+        if (puertasAmb.isNotEmpty()) {
+            val ambActual = if (ax == original.x && ay == original.y && aancho == original.ancho && aalto == original.alto) {
+                original
+            } else {
+                original.copy(x = ax, y = ay, ancho = aancho, alto = aalto)
+            }
+            val colorPuerta = c.aviso.copy(alpha = if (atenuado) 0.45f else 0.95f)
+            for (pt in puertasAmb) {
+                val seg = pt.segmentoEn(ambActual)
+                val p1 = vista.aPantalla(seg.x1, seg.y1)
+                val p2 = vista.aPantalla(seg.x2, seg.y2)
+                val wPx = hypot(p2.x - p1.x, p2.y - p1.y)
+                if (wPx < 4f) continue
+                // Abre el vano sobre la pared.
+                drawLine(c.planoFondo, p1, p2, 3.6f * density, cap = StrokeCap.Butt)
+                val puntaHoja: Offset
+                val angInicio: Float
+                when (pt.lado) {
+                    LadoPared.Arriba -> {
+                        puntaHoja = Offset(p1.x, p1.y + wPx)
+                        angInicio = 0f
+                    }
+                    LadoPared.Abajo -> {
+                        puntaHoja = Offset(p1.x, p1.y - wPx)
+                        angInicio = 270f
+                    }
+                    LadoPared.Izquierda -> {
+                        puntaHoja = Offset(p1.x + wPx, p1.y)
+                        angInicio = 0f
+                    }
+                    LadoPared.Derecha -> {
+                        puntaHoja = Offset(p1.x - wPx, p1.y)
+                        angInicio = 90f
+                    }
+                }
+                drawLine(colorPuerta, p1, puntaHoja, 2f * density, cap = StrokeCap.Round)
+                drawArc(
+                    color = colorPuerta.copy(alpha = colorPuerta.alpha * 0.65f),
+                    startAngle = angInicio,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(p1.x - wPx, p1.y - wPx),
+                    size = Size(wPx * 2f, wPx * 2f),
+                    style = Stroke(1.2f * density, pathEffect = guiaTrazo),
+                )
+            }
+        }
+
         // Nombre y medidas en la esquina de arriba.
         val anchoTexto = (tam.width - 10 * density).toInt()
         if (anchoTexto > 16 * density && tam.height > 18 * density) {
@@ -974,6 +1031,37 @@ private fun DrawScope.dibujarPlano(
             val etiquetaDist = if (tramo.distanciaManual != null) "${metros(dist)}*" else metros(dist)
             val medio = Offset((s1.x + s2.x) / 2f, (s1.y + s2.y) / 2f)
             etiqueta(medidor, etiquetaDist, medio, c, destacada = tramoElegido)
+        }
+    }
+
+    // Cotas en vivo a las paredes más cercanas cuando hay un punto seleccionado dentro de un ambiente.
+    if (seleccion is Seleccion.DePunto) {
+        val pSel = datos.puntosPorId[seleccion.id]
+        if (pSel != null) {
+            val (px, py) = posicionPuntoActual(pSel)
+            val amb = obra.ambienteEn(px, py)
+            if (amb != null) {
+                val pCentro = vista.aPantalla(px, py)
+                val dIzq = (px - amb.x).coerceAtLeast(0.0)
+                val dDer = (amb.x + amb.ancho - px).coerceAtLeast(0.0)
+                val xPared = if (dIzq <= dDer) amb.x else amb.x + amb.ancho
+                val dH = min(dIzq, dDer)
+                val pParedH = vista.aPantalla(xPared, py)
+                if (hypot(pCentro.x - pParedH.x, pCentro.y - pParedH.y) >= 14 * density) {
+                    drawLine(c.acento.copy(alpha = 0.75f), pCentro, pParedH, 1.3f * density, pathEffect = guiaTrazo)
+                    etiqueta(medidor, metros(dH), Offset((pCentro.x + pParedH.x) / 2f, pCentro.y - 11 * density), c, destacada = true)
+                }
+
+                val dArr = (py - amb.y).coerceAtLeast(0.0)
+                val dAba = (amb.y + amb.alto - py).coerceAtLeast(0.0)
+                val yPared = if (dArr <= dAba) amb.y else amb.y + amb.alto
+                val dV = min(dArr, dAba)
+                val pParedV = vista.aPantalla(px, yPared)
+                if (hypot(pCentro.x - pParedV.x, pCentro.y - pParedV.y) >= 14 * density) {
+                    drawLine(c.acento.copy(alpha = 0.75f), pCentro, pParedV, 1.3f * density, pathEffect = guiaTrazo)
+                    etiqueta(medidor, metros(dV), Offset(pCentro.x + 12 * density, (pCentro.y + pParedV.y) / 2f), c, alinearIzquierda = true, destacada = true)
+                }
+            }
         }
     }
 
@@ -1158,32 +1246,47 @@ private fun numero(v: Double): String = metros(v).removeSuffix(" m")
 
 @Composable
 private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
+    val c = colores
     var editando by remember(a.id) { mutableStateOf(false) }
     var nombre by remember(a.id, a.nombre) { mutableStateOf(a.nombre) }
     var ancho by remember(a.id, a.ancho) { mutableStateOf(numero(a.ancho)) }
     var alto by remember(a.id, a.alto) { mutableStateOf(numero(a.alto)) }
-    val guardar = { if (vm.guardarAmbiente(a.id, nombre, ancho, alto)) editando = false }
+    var techo by remember(a.id, a.alturaTecho) { mutableStateOf(a.alturaTecho?.let(::numero).orEmpty()) }
+    var agregandoPuerta by remember(a.id) { mutableStateOf(false) }
+    var ladoPuerta by remember(a.id) { mutableStateOf(LadoPared.Abajo) }
+    var anchoPuerta by remember(a.id) { mutableStateOf("0,8") }
+    var posPuerta by remember(a.id, ladoPuerta, a.ancho, a.alto) {
+        val defecto = ((a.largoPared(ladoPuerta) - 0.8) / 2.0).coerceAtLeast(0.0)
+        mutableStateOf(numero(redondear(defecto, 0.1)))
+    }
+    val puertasAmb = remember(obra.puertas, a.id) { obra.puertas.filter { it.ambienteId == a.id } }
+    val guardar = { if (vm.guardarAmbiente(a.id, nombre, ancho, alto, techo)) editando = false }
     val b = Borrable(Borrable.Tipo.Ambiente, a.id)
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Titulo(a.nombre)
-                Nota("${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}")
+                val medBase = "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}"
+                val medTecho = a.alturaTecho?.let { " · Techo ${metros(it)}" }.orEmpty()
+                Nota("$medBase$medTecho")
             }
             BotonIcono(Iconos.Copiar, "Duplicar", { vm.duplicarAmbiente(a.id) })
-            BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) colores.acento else colores.gris)
+            BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) c.acento else c.gris)
             BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
         }
         if (editando) {
+            ConEtiqueta("Nombre") {
+                Campo(nombre, { nombre = it }, "Cocina", "ambiente-nombre", Modifier.fillMaxWidth())
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ConEtiqueta("Nombre", Modifier.weight(1f)) {
-                    Campo(nombre, { nombre = it }, "Cocina", "ambiente-nombre", Modifier.fillMaxWidth())
-                }
-                ConEtiqueta("Ancho (m)", Modifier.width(76.dp)) {
+                ConEtiqueta("Ancho (m)", Modifier.weight(1f)) {
                     Campo(ancho, { ancho = it }, "3", "ambiente-ancho", Modifier.fillMaxWidth(), numerico = true)
                 }
-                ConEtiqueta("Largo (m)", Modifier.width(76.dp)) {
-                    Campo(alto, { alto = it }, "3", "ambiente-largo", Modifier.fillMaxWidth(), numerico = true, alTerminar = { guardar() })
+                ConEtiqueta("Largo (m)", Modifier.weight(1f)) {
+                    Campo(alto, { alto = it }, "3", "ambiente-largo", Modifier.fillMaxWidth(), numerico = true)
+                }
+                ConEtiqueta("Techo (m)", Modifier.weight(1f)) {
+                    Campo(techo, { techo = it }, "2,6", "ambiente-techo", Modifier.fillMaxWidth(), numerico = true, alTerminar = { guardar() })
                 }
             }
             BotonPrincipal("Guardar", { guardar() })
@@ -1192,7 +1295,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
         val propio = a.circuito?.takeIf { obra.circuito(it) != null }
         val heredado = if (propio == null) obra.circuito(obra.circuitoDeAmbiente(a)) else null
         if (obra.circuitos.isEmpty()) {
-            Nota("Agregá circuitos en la pestaña «Circuitos».", color = colores.aviso)
+            Nota("Agregá circuitos en la pestaña «Circuitos».", color = c.aviso)
         } else {
             Opciones(
                 listOf(Opcion<Long?>(null, if (heredado != null) "El de afuera (${heredado.nombre})" else "Sin circuito")) +
@@ -1203,12 +1306,84 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
             ) { vm.circuitoDeAmbiente(a.id, it) }
         }
 
+        // Puertas sobre las paredes del ambiente (para calcular distancia desde cada caja).
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Nota("Puertas (${puertasAmb.size})", Modifier.weight(1f), color = c.textoSuave)
+                Boton(if (agregandoPuerta) "Cancelar" else "+ Puerta", { agregandoPuerta = !agregandoPuerta })
+            }
+            if (agregandoPuerta) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.superficie)
+                        .border(1.dp, c.borde, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Opciones(
+                        LadoPared.entries.map { Opcion(it, it.etiquetaCorta) },
+                        ladoPuerta,
+                        "puerta-lado",
+                        enUnaLinea = true,
+                    ) { ladoPuerta = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ConEtiqueta("Desde esquina (m)", Modifier.weight(1f)) {
+                            Campo(posPuerta, { posPuerta = it }, "0,5", "puerta-posicion", Modifier.fillMaxWidth(), numerico = true)
+                        }
+                        ConEtiqueta("Ancho (m)", Modifier.weight(1f)) {
+                            Campo(
+                                anchoPuerta,
+                                { anchoPuerta = it },
+                                "0,8",
+                                "puerta-ancho",
+                                Modifier.fillMaxWidth(),
+                                numerico = true,
+                                alTerminar = {
+                                    if (vm.agregarPuerta(a.id, ladoPuerta, posPuerta, anchoPuerta)) agregandoPuerta = false
+                                },
+                            )
+                        }
+                    }
+                    BotonPrincipal("Agregar puerta", {
+                        if (vm.agregarPuerta(a.id, ladoPuerta, posPuerta, anchoPuerta)) agregandoPuerta = false
+                    })
+                }
+            }
+            for (pt in puertasAmb) {
+                val bp = Borrable(Borrable.Tipo.Puerta, pt.id)
+                val confirmandoPt = vm.aConfirmar == bp
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.superficie)
+                        .border(1.dp, c.borde, RoundedCornerShape(10.dp))
+                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Nota(
+                        "${pt.lado.etiqueta} · a ${metros(pt.posicion)} · ancho ${metros(pt.ancho)}",
+                        Modifier.weight(1f),
+                        color = if (confirmandoPt) c.error else c.texto,
+                    )
+                    if (confirmandoPt) {
+                        Boton("Confirmar", { vm.borrar(bp) }, color = c.error)
+                    } else {
+                        BotonIcono(Iconos.Tacho, "Borrar puerta", { vm.aConfirmar = bp }, c.error)
+                    }
+                }
+            }
+        }
+
         val porTipo = remember(obra, a.id) { obra.porTipoEnAmbiente(a.id) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Nota(
                 if (vm.aConfirmar == b) "Se borra el rectángulo; los puntos quedan." else detalle(porTipo, vm.libro.tipos),
                 Modifier.weight(1f),
-                color = if (vm.aConfirmar == b) colores.error else colores.texto,
+                color = if (vm.aConfirmar == b) c.error else c.texto,
             )
             BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
         }
@@ -1223,7 +1398,10 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
     val ambito = rememberCoroutineScope()
     val tipo = vm.libro.tipo(p.tipo)
     var nota by remember(p.id, p.nota) { mutableStateOf(p.nota) }
-    val ambiente = obra.ambienteEn(p.x, p.y)
+    val alturaInicial = remember(p.id, p.alturaPiso) { p.alturaPiso?.let(::numero).orEmpty() }
+    var alturaTexto by remember(p.id, p.alturaPiso) { mutableStateOf(alturaInicial) }
+    val cotas = remember(obra, p) { obra.cotasDePunto(p) }
+    val ambiente = cotas.ambiente
     val b = Borrable(Borrable.Tipo.Punto, p.id)
 
     val sacarFoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { exito ->
@@ -1315,6 +1493,108 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
                 { elegirDeGaleria.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 icono = Iconos.Imagen,
             )
+        }
+
+        // Cotas automáticas a paredes/esquina/puerta, altura desde el piso/techo y cajas conectadas.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.superficie)
+                .border(1.dp, c.borde, RoundedCornerShape(12.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("Ubicación y medidas", color = c.texto, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (cotas.paredHorizontal != null && cotas.distParedHorizontal != null && cotas.paredVertical != null && cotas.distParedVertical != null) {
+                val hEt = if (cotas.paredHorizontal == LadoPared.Izquierda) "pared izq." else "pared der."
+                val vEt = if (cotas.paredVertical == LadoPared.Arriba) "pared sup." else "pared inf."
+                val lineaParedes = buildString {
+                    append("${metros(cotas.distParedHorizontal)} $hEt · ${metros(cotas.distParedVertical)} $vEt")
+                    if (cotas.distEsquina != null && cotas.etiquetaEsquina != null) {
+                        append(" · ${metros(cotas.distEsquina)} de ${cotas.etiquetaEsquina}")
+                    }
+                }
+                Nota(lineaParedes, color = c.texto)
+            }
+            if (cotas.distPuerta != null) {
+                Nota("A ${metros(cotas.distPuerta)} de la puerta más cercana", color = c.aviso)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Campo(
+                    alturaTexto,
+                    { alturaTexto = it },
+                    "Altura piso (m)",
+                    "punto-altura",
+                    Modifier.weight(1f),
+                    numerico = true,
+                    alTerminar = { vm.guardarAlturaPunto(p.id, alturaTexto) },
+                )
+                if (alturaTexto != alturaInicial) {
+                    BotonPrincipal("OK", { vm.guardarAlturaPunto(p.id, alturaTexto) })
+                }
+                for (atajo in listOf("0,3", "1,1", "2,1")) {
+                    val activa = alturaInicial == atajo
+                    Text(
+                        "${atajo}m",
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (activa) c.acento else c.panel)
+                            .border(1.dp, if (activa) c.acento else c.bordeFuerte, CircleShape)
+                            .clickable {
+                                alturaTexto = atajo
+                                vm.guardarAlturaPunto(p.id, atajo)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        color = if (activa) c.sobreAcento else c.textoSuave,
+                        fontSize = 11.sp,
+                        fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+            if (cotas.alturaPiso != null) {
+                val techoAmb = cotas.alturaTecho
+                val textoAltura = when {
+                    cotas.distTecho != null && techoAmb != null ->
+                        "Del piso: ${metros(cotas.alturaPiso)} · Al techo: ${metros(cotas.distTecho)} (techo ${metros(techoAmb)})"
+                    techoAmb != null ->
+                        "Del piso: ${metros(cotas.alturaPiso)} (supera techo de ${metros(techoAmb)})"
+                    else ->
+                        "Del piso: ${metros(cotas.alturaPiso)} · Cargá la altura de techo del ambiente para ver distancia al techo"
+                }
+                Nota(textoAltura, color = if (cotas.distTecho != null) c.texto else c.gris)
+            }
+            if (cotas.conexiones.isNotEmpty()) {
+                for (con in cotas.conexiones) {
+                    val otroTipo = vm.libro.tipo(con.otroPunto.tipo)?.nombre ?: "Punto"
+                    val otroNombre = if (con.otroPunto.nota.isNotBlank()) "$otroTipo (${con.otroPunto.nota})" else otroTipo
+                    val colsTexto = con.tramo.colores.joinToString(", ") { it.etiqueta }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(c.panel)
+                            .border(1.dp, c.borde, RoundedCornerShape(8.dp))
+                            .clickable { vm.elegir(Seleccion.DeTramo(con.tramo.id)) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Iconos.Cable, null, Modifier.size(14.dp), tint = c.acento)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "↔ $otroNombre · ${metros(con.distanciaMetros)}",
+                                color = c.texto,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Nota(colsTexto)
+                        }
+                    }
+                }
+            }
         }
 
         if (p.fotos.isNotEmpty()) {
