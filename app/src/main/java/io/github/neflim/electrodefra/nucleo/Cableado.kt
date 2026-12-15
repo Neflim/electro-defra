@@ -1,6 +1,5 @@
 package io.github.neflim.electrodefra.nucleo
 
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -23,8 +22,6 @@ enum class ColorCable(
     Violeta("Violeta", "violeta", 0xFF9333EA),
     Amarillo("Amarillo", "amarillo", 0xFFEAB308),
     Marron("Marrón", "marron", 0xFF92400E);
-
-    val esRayado: Boolean get() = argbSecundario != null
 
     companion object {
         val POR_DEFECTO = listOf(Azul, Marron, Tierra)
@@ -137,8 +134,9 @@ fun Ambiente.largoPared(lado: LadoPared): Double = when (lado) {
 
 /** Coordenadas en metros del vano de una puerta ajustado a los límites del ambiente. */
 fun Puerta.segmentoEn(a: Ambiente): SegmentoPuerta {
-    val largo = a.largoPared(lado)
-    val anchoReal = ancho.coerceIn(0.3, largo)
+    val largo = a.largoPared(lado).coerceAtLeast(0.0)
+    val minimo = min(0.3, largo)
+    val anchoReal = ancho.coerceIn(minimo, largo)
     val pos = posicion.coerceIn(0.0, (largo - anchoReal).coerceAtLeast(0.0))
     return when (lado) {
         LadoPared.Arriba -> SegmentoPuerta(this, a.x + pos, a.y, a.x + pos + anchoReal, a.y)
@@ -151,6 +149,36 @@ fun Puerta.segmentoEn(a: Ambiente): SegmentoPuerta {
 /** Calcula todas las cotas de ubicación de un punto dentro de la obra. */
 fun Obra.cotasDePunto(p: Punto): CotasPunto {
     val a = ambienteEn(p.x, p.y)
+    val puertasAmb = if (a == null) emptyList() else puertas.filter { it.ambienteId == a.id }
+    val puntosPorId = puntos.associateBy { it.id }
+    val tramosDelPunto = tramos.filter { it.desdePuntoId == p.id || it.hastaPuntoId == p.id }
+    return calcularCotasDePunto(p, a, puertasAmb, puntosPorId, tramosDelPunto)
+}
+
+/** Calcula las cotas de todos los puntos de la obra en una pasada (`O(P + T)`), ideal para el PDF. */
+fun Obra.cotasDeTodosLosPuntos(): List<Pair<Punto, CotasPunto>> {
+    if (puntos.isEmpty()) return emptyList()
+    val puntosPorId = puntos.associateBy { it.id }
+    val puertasPorAmb = puertas.groupBy { it.ambienteId }
+    val tramosPorPunto = HashMap<Long, MutableList<TramoCable>>(tramos.size * 2)
+    for (t in tramos) {
+        tramosPorPunto.getOrPut(t.desdePuntoId) { mutableListOf() }.add(t)
+        tramosPorPunto.getOrPut(t.hastaPuntoId) { mutableListOf() }.add(t)
+    }
+    return puntos.map { p ->
+        val a = ambienteEn(p.x, p.y)
+        val puertasAmb = if (a == null) emptyList() else puertasPorAmb[a.id].orEmpty()
+        p to calcularCotasDePunto(p, a, puertasAmb, puntosPorId, tramosPorPunto[p.id].orEmpty())
+    }
+}
+
+private fun calcularCotasDePunto(
+    p: Punto,
+    a: Ambiente?,
+    puertasAmb: List<Puerta>,
+    puntosPorId: Map<Long, Punto>,
+    tramosDelPunto: List<TramoCable>,
+): CotasPunto {
     var paredH: LadoPared? = null
     var distH: Double? = null
     var paredV: LadoPared? = null
@@ -187,7 +215,6 @@ fun Obra.cotasDePunto(p: Punto): CotasPunto {
         val hNombre = if (paredH == LadoPared.Izquierda) "izq." else "der."
         etiquetaEsquina = "esquina $vNombre $hNombre"
 
-        val puertasAmb = puertas.filter { it.ambienteId == a.id }
         if (puertasAmb.isNotEmpty()) {
             distPuerta = puertasAmb.minOf { puerta ->
                 val s = puerta.segmentoEn(a)
@@ -201,8 +228,7 @@ fun Obra.cotasDePunto(p: Punto): CotasPunto {
         }
     }
 
-    val puntosPorId = puntos.associateBy { it.id }
-    val conexiones = tramos.mapNotNull { t ->
+    val conexiones = tramosDelPunto.mapNotNull { t ->
         val otroId = when (p.id) {
             t.desdePuntoId -> t.hastaPuntoId
             t.hastaPuntoId -> t.desdePuntoId
@@ -281,25 +307,9 @@ internal fun validarPuertaEnAmbiente(a: Ambiente, lado: LadoPared, posicion: Dou
     return posicion.coerceIn(0.0, maxPos) to ancho
 }
 
-/** Resumen corto en una línea de las cotas de un punto (para listas y PDF). */
-fun CotasPunto.resumenCorto(): String = buildList {
-    if (paredHorizontal != null && distParedHorizontal != null && paredVertical != null && distParedVertical != null) {
-        val hEt = if (paredHorizontal == LadoPared.Izquierda) "izq." else "der."
-        val vEt = if (paredVertical == LadoPared.Arriba) "sup." else "inf."
-        add("${metros(distParedHorizontal)} pared $hEt · ${metros(distParedVertical)} pared $vEt")
-    }
-    if (distEsquina != null) add("${metros(distEsquina)} de esquina")
-    if (distPuerta != null) add("${metros(distPuerta)} de puerta")
-    if (alturaPiso != null) add("piso ${metros(alturaPiso)}")
-    if (distTecho != null) add("techo ${metros(distTecho)}")
-}.joinToString(" · ")
-
 /** Indica si la obra tiene algún elemento de cableado, puerta o cota de altura cargado. */
 fun Obra.tieneCableadoOCotas(): Boolean =
     tramos.isNotEmpty() ||
         puertas.isNotEmpty() ||
         puntos.any { it.alturaPiso != null } ||
         ambientes.any { it.alturaTecho != null }
-
-/** Formatea una distancia en metros con precisión al centímetro sin redondeos bruscos (`0.05` → `0,05 m`). */
-fun metrosTramo(valor: Double): String = metros(abs(valor))

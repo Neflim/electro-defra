@@ -281,8 +281,8 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     var arrastre by remember(obra.id) { mutableStateOf<Arrastre?>(null) }
     var bitmapFondo by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf<ImageBitmap?>(null) }
     var fondoCargado by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf(obra.fondo == null) }
-    // Caché amplio para no re-maquetar nombres de ambientes y letras en cada frame de zoom/arrastre.
-    val medidor = rememberTextMeasurer(cacheSize = 64)
+    // Caché amplio para no re-maquetar nombres, letras ni cotas vivas en cada frame de zoom/arrastre.
+    val medidor = rememberTextMeasurer(cacheSize = 96)
     val guiaTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 4 * densidad)) }
     val tierraTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 6 * densidad)) }
 
@@ -497,7 +497,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             if (p != null) {
                 vm.tocarPuntoParaCablear(p.id)
             } else {
-                vm.avisarError("Tocá un punto/caja para conectar el cable")
+                vm.avisar("Tocá un punto/caja para conectar el cable")
             }
             return
         }
@@ -957,18 +957,26 @@ private fun DrawScope.dibujarPlano(
         }
     }
 
-    // Tramos de cableado entre cajas (debajo de los círculos de puntos y siguiendo arrastres en vivo).
-    fun posicionPuntoActual(p: Punto): Pair<Double, Double> = when {
-        arrastrePunto?.id == p.id -> arrastrePunto.x to arrastrePunto.y
-        arrastreAmbiente != null && p.id in arrastreAmbiente.puntos -> (p.x + arrastreAmbiente.dx) to (p.y + arrastreAmbiente.dy)
-        else -> p.x to p.y
+    // Tramos de cableado entre cajas (debajo de los círculos de puntos y siguiendo arrastres en vivo sin boxear Pair).
+    fun puntoX(p: Punto): Double = when {
+        arrastrePunto?.id == p.id -> arrastrePunto.x
+        arrastreAmbiente != null && p.id in arrastreAmbiente.puntos -> p.x + arrastreAmbiente.dx
+        else -> p.x
+    }
+
+    fun puntoY(p: Punto): Double = when {
+        arrastrePunto?.id == p.id -> arrastrePunto.y
+        arrastreAmbiente != null && p.id in arrastreAmbiente.puntos -> p.y + arrastreAmbiente.dy
+        else -> p.y
     }
 
     for (tramo in obra.tramos) {
         val p1 = datos.puntosPorId[tramo.desdePuntoId] ?: continue
         val p2 = datos.puntosPorId[tramo.hastaPuntoId] ?: continue
-        val (x1, y1) = posicionPuntoActual(p1)
-        val (x2, y2) = posicionPuntoActual(p2)
+        val x1 = puntoX(p1)
+        val y1 = puntoY(p1)
+        val x2 = puntoX(p2)
+        val y2 = puntoY(p2)
         val s1 = vista.aPantalla(x1, y1)
         val s2 = vista.aPantalla(x2, y2)
         val dx = s2.x - s1.x
@@ -1038,7 +1046,8 @@ private fun DrawScope.dibujarPlano(
     if (seleccion is Seleccion.DePunto) {
         val pSel = datos.puntosPorId[seleccion.id]
         if (pSel != null) {
-            val (px, py) = posicionPuntoActual(pSel)
+            val px = puntoX(pSel)
+            val py = puntoY(pSel)
             val amb = obra.ambienteEn(px, py)
             if (amb != null) {
                 val pCentro = vista.aPantalla(px, py)
@@ -1068,7 +1077,8 @@ private fun DrawScope.dibujarPlano(
     val origenCableId = (modo as? Modo.Cablear)?.desdePuntoId
     val radio = 11 * density
     for (original in obra.puntos) {
-        val (px, py) = posicionPuntoActual(original)
+        val px = puntoX(original)
+        val py = puntoY(original)
         val tipo = datos.tiposPorId[original.tipo] ?: continue
         val centro = vista.aPantalla(px, py)
         val elegido = seleccion == Seleccion.DePunto(original.id) || origenCableId == original.id
@@ -1254,9 +1264,11 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
     var techo by remember(a.id, a.alturaTecho) { mutableStateOf(a.alturaTecho?.let(::numero).orEmpty()) }
     var agregandoPuerta by remember(a.id) { mutableStateOf(false) }
     var ladoPuerta by remember(a.id) { mutableStateOf(LadoPared.Abajo) }
-    var anchoPuerta by remember(a.id) { mutableStateOf("0,8") }
-    var posPuerta by remember(a.id, ladoPuerta, a.ancho, a.alto) {
-        val defecto = ((a.largoPared(ladoPuerta) - 0.8) / 2.0).coerceAtLeast(0.0)
+    val largoParedPuerta = a.largoPared(ladoPuerta)
+    val anchoPuertaSugerido = min(0.8, largoParedPuerta)
+    var anchoPuerta by remember(a.id, ladoPuerta, largoParedPuerta) { mutableStateOf(numero(anchoPuertaSugerido)) }
+    var posPuerta by remember(a.id, ladoPuerta, largoParedPuerta) {
+        val defecto = ((largoParedPuerta - anchoPuertaSugerido) / 2.0).coerceAtLeast(0.0)
         mutableStateOf(numero(redondear(defecto, 0.1)))
     }
     val puertasAmb = remember(obra.puertas, a.id) { obra.puertas.filter { it.ambienteId == a.id } }

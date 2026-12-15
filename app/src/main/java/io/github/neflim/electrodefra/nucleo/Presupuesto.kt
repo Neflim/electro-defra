@@ -56,8 +56,12 @@ data class CalculoPresupuesto(
 )
 
 /** Calcula el presupuesto completo de la obra en pesos enteros sin centavos. */
-fun Obra.calcularPresupuesto(tipos: List<TipoPunto>, precios: Precios): CalculoPresupuesto {
-    val renglones = materialesDeObra(tipos).map { r ->
+fun Obra.calcularPresupuesto(
+    tipos: List<TipoPunto>,
+    precios: Precios,
+    materialesCalculados: List<RenglonMaterial> = materialesDeObra(tipos),
+): CalculoPresupuesto {
+    val renglones = materialesCalculados.map { r ->
         val unitario = precios.precioDe(r.material)
         RenglonPresupuesto(
             material = r.material,

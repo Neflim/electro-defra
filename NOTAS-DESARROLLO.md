@@ -130,6 +130,10 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `ui/PdfPlano.kt`, `ui/Resumen.kt`, `README.md`: opción **Incluir cableado y cotas** en Resumen; el PDF del plano dibuja las puertas, suaviza el relleno de ambientes cuando hay cableado, dibuja cada conductor paralelo con sus colores (incluyendo tierra rayada y borde en blanco) y distancias entre cajas sobre el plano, y agrega las secciones **CABLEADO** (leyenda de colores + lista de tramos + suma total) y **UBICACIÓN Y MEDIDAS DE CAJAS** (planilla agrupada por ambiente con paredes, esquina, puerta, piso/techo y cajas conectadas).
 - **Pruebas:** `ObraTest.kt` (`cableadoConColoresDistanciaManualDuplicadoYJson` y `puertasAlturaPisoTechoYCotasDePuntoYJson`).
 
+### Pulido y optimizaciones post-auditoría (`1.2.1`)
+- **Fixes:** `ajustarSeleccion` en `ElectroViewModel.kt` limpia `Modo.Cablear` si el punto origen desaparece al deshacer; `Puerta.segmentoEn` en `Cableado.kt` evita `IllegalArgumentException` si un ambiente mide menos de 0,3 m; `Json.kt` descarta puertas/tramos huérfanos o lazos al cargar; `PdfPlano.kt` evita encabezados huérfanos en saltos de página de **CABLEADO** y **UBICACIÓN Y MEDIDAS DE CAJAS** y elimina el hueco vertical en puntos fuera de ambientes con cables; toque vacío en modo Cable muestra aviso normal en vez de error rojo y `PanelAmbiente` ajusta el ancho inicial de puerta a paredes angostas.
+- **Rendimiento y limpieza:** eliminación de boxing de `Pair<Double, Double>` por frame en `Plano.kt` + `TextMeasurer(cacheSize = 96)`; `Obra.cotasDeTodosLosPuntos()` en `O(P + T)` para el PDF; `obra.estados(tipos)` calculado una sola vez en `EscritorPdf`; `calcularPresupuesto` reutiliza `materiales` memorizados en `Resumen.kt`; eliminados 3 helpers sin usar en `Cableado.kt` (`esRayado`, `resumenCorto`, `metrosTramo`). Nueva prueba `segmentoPuertaEnParedChicaCotasEnLoteYJsonDescartaHuerfanos`.
+
 ---
 
 ## 2. Decisiones tomadas y por qué

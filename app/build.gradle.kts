@@ -18,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = compilacion
-        versionName = "1.2.0-build.$compilacion"
+        versionName = "1.2.1-build.$compilacion"
     }
 
     androidResources {

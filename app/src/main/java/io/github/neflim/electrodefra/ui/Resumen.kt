@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.RenglonMaterial
 import io.github.neflim.electrodefra.nucleo.avisosSeparados
 import io.github.neflim.electrodefra.nucleo.calcularPresupuesto
 import io.github.neflim.electrodefra.nucleo.detalle
@@ -163,7 +164,7 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
         if (avisosActivos.isNotEmpty() || avisosOcultos.isNotEmpty()) {
             item { TarjetaAvisos(vm, obra.id, avisosActivos, avisosOcultos) }
         }
-        item { TarjetaPresupuesto(vm, obra) }
+        item { TarjetaPresupuesto(vm, obra, materiales) }
         if (materiales.isNotEmpty()) {
             item {
                 val c = colores
@@ -309,13 +310,13 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
 }
 
 @Composable
-private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
+private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra, materiales: List<RenglonMaterial>) {
     val c = colores
     val contexto = LocalContext.current
     val ambito = rememberCoroutineScope()
     val tipos = vm.libro.tipos
     val precios = vm.libro.precios
-    val calc = remember(obra, tipos, precios) { obra.calcularPresupuesto(tipos, precios) }
+    val calc = remember(obra, tipos, precios, materiales) { obra.calcularPresupuesto(tipos, precios, materiales) }
     val p = obra.presupuesto
     val diasInicial = remember(obra.id, p.diasTrabajo) {
         val dec = (p.diasTrabajo * 10).roundToLong()

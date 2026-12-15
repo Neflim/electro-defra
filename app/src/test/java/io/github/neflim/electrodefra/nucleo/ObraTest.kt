@@ -1326,4 +1326,70 @@ class ObraTest {
         // Borrar ambiente borra sus puertas.
         assertTrue(vuelta.borrarAmbiente(obra, living).obra(obra)!!.puertas.isEmpty())
     }
+
+    @Test
+    fun segmentoPuertaEnParedChicaCotasEnLoteYJsonDescartaHuerfanos() {
+        // Un ambiente degenerado (< 0,3 m) no debe lanzar IllegalArgumentException en segmentoEn.
+        val ambChico = Ambiente(99, "Nicho", 0.0, 0.0, 0.2, 0.2)
+        val puerta = Puerta(100, 99, LadoPared.Arriba, 0.0, 0.8)
+        val seg = puerta.segmentoEn(ambChico)
+        assertEquals(0.0, seg.x1, 0.001)
+        assertEquals(0.2, seg.x2, 0.001)
+
+        // cotasDeTodosLosPuntos coincide exactamente con cotasDePunto para cada punto.
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 2.0, 1.5, ancho = 4.0, alto = 3.0)
+        val amb = l.ultimoId
+        l = l.cambiarAmbiente(obra, amb, "Living", 4.0, 3.0, c1, alturaTecho = 2.6, conservarAlturaTecho = false)
+        l = l.agregarPuerta(obra, amb, LadoPared.Abajo, 1.0, 0.8)
+        l = l.agregarPunto(obra, toma, 0.5, 0.5)
+        val p1 = l.ultimoId
+        l = l.agregarPunto(obra, luz, 2.5, 1.5)
+        val p2 = l.ultimoId
+        l = l.agregarTramo(obra, p1, p2, listOf(ColorCable.Azul, ColorCable.Negro))
+        val o = l.obra(obra)!!
+        val lote = o.cotasDeTodosLosPuntos()
+        assertEquals(2, lote.size)
+        for ((p, cotas) in lote) {
+            assertEquals(o.cotasDePunto(p), cotas)
+        }
+
+        // JSON con puerta de ambiente inexistente y tramo con punto inexistente o lazo se limpian al leer.
+        val jsonConHuerfanos = """
+            {
+              "version": $VERSION_DATOS,
+              "ultimoId": 50,
+              "tipos": [{"id": 2, "nombre": "Luz", "letra": "L", "color": 0, "cuenta": true, "materiales": []}],
+              "obras": [
+                {
+                  "id": 10,
+                  "nombre": "Casa",
+                  "direccion": "",
+                  "creada": "2026-12-15",
+                  "estado": "relevada",
+                  "cliente": "",
+                  "telefono": "",
+                  "ambientes": [{"id": 11, "nombre": "A", "x": 0, "y": 0, "ancho": 3, "alto": 3, "circuito": null}],
+                  "disyuntores": [],
+                  "circuitos": [],
+                  "puntos": [{"id": 12, "tipo": 2, "x": 1, "y": 1, "circuito": null, "nota": "", "fotos": []}],
+                  "fondo": null,
+                  "avisosIgnorados": [],
+                  "presupuesto": {"dias": 1, "ajuste": 0, "validoHasta": null},
+                  "puertas": [
+                    {"id": 20, "ambiente": 11, "lado": "arriba", "posicion": 1, "ancho": 0.8},
+                    {"id": 21, "ambiente": 999, "lado": "arriba", "posicion": 0, "ancho": 0.8}
+                  ],
+                  "tramos": [
+                    {"id": 30, "desde": 12, "hasta": 12, "colores": ["azul"], "distancia": null, "nota": ""},
+                    {"id": 31, "desde": 12, "hasta": 999, "colores": ["negro"], "distancia": null, "nota": ""}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val limpia = libroDesdeJson(jsonConHuerfanos).obras.single()
+        assertEquals(listOf(20L), limpia.puertas.map { it.id })
+        assertTrue(limpia.tramos.isEmpty())
+    }
 }

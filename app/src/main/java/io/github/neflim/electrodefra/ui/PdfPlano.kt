@@ -24,7 +24,7 @@ import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.ResumenAmbiente
 import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.avisosActivos
-import io.github.neflim.electrodefra.nucleo.cotasDePunto
+import io.github.neflim.electrodefra.nucleo.cotasDeTodosLosPuntos
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
 import io.github.neflim.electrodefra.nucleo.encuadrarPlano
@@ -120,6 +120,8 @@ private class EscritorPdf(
     private var pagina: PdfDocument.Page? = null
     private var canvas: Canvas? = null
     private var y = PDF_MARGEN
+    private val estadosCircuitos = obra.estados(tipos)
+    private val tiposPorId = tipos.associateBy { it.id }
 
     private val pTitulo = paintTextoPdf(17f, COLOR_TEXTO, negrita = true)
     private val pMarcaApp = paintTextoPdf(9f, COLOR_GRIS, negrita = true).apply { textAlign = Paint.Align.RIGHT }
@@ -410,16 +412,17 @@ private class EscritorPdf(
         }
 
         // Puntos con su color y letra.
-        val pasados = obra.estados(tipos).filter { it.pasado }.map { it.circuito.id }.toSet()
+        val pasados = estadosCircuitos.filter { it.pasado }.map { it.circuito.id }.toSet()
         val radio = 8.2f
         val pLetraUna = paintTextoPdf(7.8f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
         val pLetraDos = paintTextoPdf(6.6f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
 
         for (p in obra.puntos) {
-            val tipo = tipos.firstOrNull { it.id == p.tipo } ?: continue
+            val tipo = tiposPorId[p.tipo] ?: continue
             val cx = encuadre.x(p.x)
             val cy = encuadre.y(p.y)
-            val circ = obra.circuitoDe(p)
+            val manual = p.circuito?.takeIf { it in circuitosPorId }
+            val circ = manual ?: obra.ambienteEn(p.x, p.y)?.let { circPorAmb[it.id] }
             if (circ != null && circ in pasados && tipo.cuenta) {
                 pTrazo.color = COLOR_ROJO
                 pTrazo.strokeWidth = 1.6f
@@ -437,7 +440,7 @@ private class EscritorPdf(
             c.drawText(tipo.letra, cx, baseline, pLetra)
 
             // Marca cuando el circuito del punto se eligió a mano.
-            if (!obra.heredaCircuito(p)) {
+            if (manual != null) {
                 val mx = cx + radio * 0.72f
                 val my = cy - radio * 0.72f
                 pRelleno.color = COLOR_TEXTO
@@ -517,7 +520,7 @@ private class EscritorPdf(
     }
 
     private fun dibujarCircuitos() {
-        val estados = obra.estados(tipos)
+        val estados = estadosCircuitos
         val sueltos = obra.sinCircuito(tipos)
         asegurarEspacio(48f)
 
@@ -597,7 +600,7 @@ private class EscritorPdf(
     }
 
     private fun dibujarTablero() {
-        val estados = obra.estados(tipos)
+        val estados = estadosCircuitos
         if (obra.disyuntores.isEmpty() && estados.isEmpty()) return
 
         asegurarEspacio(48f)
@@ -756,17 +759,16 @@ private class EscritorPdf(
         if (obra.tramos.isEmpty()) return
         val coloresUsados = obra.tramos.flatMap { it.colores }.distinct()
         val puntosPorId = obra.puntos.associateBy { it.id }
-        val tiposPorId = tipos.associateBy { it.id }
 
-        asegurarEspacio(64f)
+        val columnas = 4
+        val anchoCol = PDF_ANCHO_UTIL / columnas
+        val filasLeyenda = ceil(coloresUsados.size / columnas.toFloat()).toInt().coerceAtLeast(1)
+        // Garantiza espacio para el título, toda la leyenda y al menos el primer tramo sin dejar encabezados solos.
+        asegurarEspacio(16f + filasLeyenda * 15f + 36f)
         canvas!!.drawText("CABLEADO", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
 
         // Leyenda de los colores de cable usados en esta obra.
-        val columnas = 4
-        val anchoCol = PDF_ANCHO_UTIL / columnas
-        val filasLeyenda = ceil(coloresUsados.size / columnas.toFloat()).toInt().coerceAtLeast(1)
-        asegurarEspacio(filasLeyenda * 15f + 8f)
         val pCableLey = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -847,17 +849,16 @@ private class EscritorPdf(
 
     private fun dibujarCotasPuntos() {
         if (obra.puntos.isEmpty()) return
-        val tiposPorId = tipos.associateBy { it.id }
         val ordenAmbiente = obra.ambientes.mapIndexed { idx, a -> a.id to idx }.toMap()
-        val puntosConCotas = obra.puntos
-            .map { p -> p to obra.cotasDePunto(p) }
+        val puertasPorAmb = obra.puertas.groupBy { it.ambienteId }
+        val puntosConCotas = obra.cotasDeTodosLosPuntos()
             .filter { (_, c) ->
                 c.ambiente != null || c.alturaPiso != null || c.conexiones.isNotEmpty()
             }
             .sortedBy { (_, c) -> c.ambiente?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE }
         if (puntosConCotas.isEmpty()) return
 
-        asegurarEspacio(48f)
+        asegurarEspacio(68f)
         y += 8f
         canvas!!.drawText("UBICACIÓN Y MEDIDAS DE CAJAS", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
@@ -865,46 +866,6 @@ private class EscritorPdf(
         val pDerAltura = paintTextoPdf(8.5f, COLOR_GRIS).apply { textAlign = Paint.Align.RIGHT }
         var ultimoAmbId: Long? = Long.MIN_VALUE
         for ((p, cotas) in puntosConCotas) {
-            val ambId = cotas.ambiente?.id
-            if (ambId != ultimoAmbId) {
-                ultimoAmbId = ambId
-                asegurarEspacio(22f)
-                val cab = if (cotas.ambiente != null) {
-                    val a = cotas.ambiente
-                    val puertasCount = obra.puertas.count { it.ambienteId == a.id }
-                    buildList {
-                        add("${a.nombre} (${metros(a.ancho)} × ${metros(a.alto)})")
-                        a.alturaTecho?.let { add("Techo ${metros(it)}") }
-                        if (puertasCount > 0) add("$puertasCount ${plural("puerta", puertasCount)}")
-                    }.joinToString(" · ")
-                } else {
-                    "Fuera de los ambientes"
-                }
-                val rectCab = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + 16f)
-                pRelleno.color = 0xFFF3F4F6.toInt()
-                canvas!!.drawRect(rectCab, pRelleno)
-                canvas!!.drawText(truncarTextoPdf(cab, pCuerpoNegrita, PDF_ANCHO_UTIL - 12f), PDF_MARGEN + 6f, y + 11.5f, pCuerpoNegrita)
-                y += 20f
-            }
-
-            val tieneConexiones = cotas.conexiones.isNotEmpty()
-            val altoFila = if (tieneConexiones) 36f else 25f
-            asegurarEspacio(altoFila + 3f)
-            val c = canvas!!
-            val tipo = tiposPorId[p.tipo]
-            val tituloPunto = buildString {
-                append(tipo?.nombre ?: "Punto")
-                if (p.nota.isNotBlank()) append(" · ${p.nota}")
-            }
-            val alturasTexto = buildList {
-                cotas.alturaPiso?.let { add("Piso: ${metros(it)}") }
-                cotas.distTecho?.let { add("Techo: ${metros(it)}") }
-            }.joinToString(" · ")
-
-            c.drawText(truncarTextoPdf(tituloPunto, pCuerpoNegrita, PDF_ANCHO_UTIL - 155f), PDF_MARGEN + 4f, y + 10f, pCuerpoNegrita)
-            if (alturasTexto.isNotEmpty()) {
-                c.drawText(truncarTextoPdf(alturasTexto, pDerAltura, 150f), PDF_PAGINA_ANCHO - PDF_MARGEN - 4f, y + 10f, pDerAltura)
-            }
             val lineaParedes = buildList {
                 if (cotas.paredHorizontal != null && cotas.distParedHorizontal != null) {
                     val hEt = if (cotas.paredHorizontal == LadoPared.Izquierda) "pared izq." else "pared der."
@@ -921,16 +882,63 @@ private class EscritorPdf(
                     add("${metros(cotas.distPuerta)} de puerta")
                 }
             }.joinToString(" · ")
-            if (lineaParedes.isNotEmpty()) {
-                c.drawText(truncarTextoPdf(lineaParedes, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, y + 20.5f, pChico)
+            val tieneParedes = lineaParedes.isNotEmpty()
+            val tieneConexiones = cotas.conexiones.isNotEmpty()
+            val altoFila = 15f + (if (tieneParedes) 10.5f else 0f) + (if (tieneConexiones) 10.5f else 0f)
+
+            val ambId = cotas.ambiente?.id
+            if (ambId != ultimoAmbId) {
+                ultimoAmbId = ambId
+                // Evita dejar el encabezado del ambiente solo al final de la hoja sin su primer punto.
+                asegurarEspacio(20f + altoFila + 3f)
+                val cab = if (cotas.ambiente != null) {
+                    val a = cotas.ambiente
+                    val puertasCount = puertasPorAmb[a.id]?.size ?: 0
+                    buildList {
+                        add("${a.nombre} (${metros(a.ancho)} × ${metros(a.alto)})")
+                        a.alturaTecho?.let { add("Techo ${metros(it)}") }
+                        if (puertasCount > 0) add("$puertasCount ${plural("puerta", puertasCount)}")
+                    }.joinToString(" · ")
+                } else {
+                    "Fuera de los ambientes"
+                }
+                val rectCab = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + 16f)
+                pRelleno.color = 0xFFF3F4F6.toInt()
+                canvas!!.drawRect(rectCab, pRelleno)
+                canvas!!.drawText(truncarTextoPdf(cab, pCuerpoNegrita, PDF_ANCHO_UTIL - 12f), PDF_MARGEN + 6f, y + 11.5f, pCuerpoNegrita)
+                y += 20f
+            } else {
+                asegurarEspacio(altoFila + 3f)
+            }
+
+            val c = canvas!!
+            val tipo = tiposPorId[p.tipo]
+            val tituloPunto = buildString {
+                append(tipo?.nombre ?: "Punto")
+                if (p.nota.isNotBlank()) append(" · ${p.nota}")
+            }
+            val alturasTexto = buildList {
+                cotas.alturaPiso?.let { add("Piso: ${metros(it)}") }
+                cotas.distTecho?.let { add("Techo: ${metros(it)}") }
+            }.joinToString(" · ")
+
+            var fy = y + 10f
+            c.drawText(truncarTextoPdf(tituloPunto, pCuerpoNegrita, PDF_ANCHO_UTIL - 155f), PDF_MARGEN + 4f, fy, pCuerpoNegrita)
+            if (alturasTexto.isNotEmpty()) {
+                c.drawText(truncarTextoPdf(alturasTexto, pDerAltura, 150f), PDF_PAGINA_ANCHO - PDF_MARGEN - 4f, fy, pDerAltura)
+            }
+            if (tieneParedes) {
+                fy += 10.5f
+                c.drawText(truncarTextoPdf(lineaParedes, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, fy, pChico)
             }
             if (tieneConexiones) {
+                fy += 10.5f
                 val conTexto = "Conectada a: " + cotas.conexiones.joinToString("; ") { con ->
                     val ot = tiposPorId[con.otroPunto.tipo]?.nombre ?: "Punto"
                     val on = if (con.otroPunto.nota.isNotBlank()) "$ot (${con.otroPunto.nota})" else ot
                     "$on a ${metros(con.distanciaMetros)}"
                 }
-                c.drawText(truncarTextoPdf(conTexto, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, y + 31f, pChico)
+                c.drawText(truncarTextoPdf(conTexto, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, fy, pChico)
             }
             c.drawLine(PDF_MARGEN, y + altoFila, PDF_PAGINA_ANCHO - PDF_MARGEN, y + altoFila, pLinea)
             y += altoFila + 3f

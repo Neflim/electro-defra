@@ -340,6 +340,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             null -> true
         }
         if (!sigue) seleccion = null
+        val m = modo
+        if (m is Modo.Cablear && m.desdePuntoId != null && o.punto(m.desdePuntoId) == null) {
+            modo = Modo.Cablear(null)
+        }
     }
 
     // ---- Navegación ----
@@ -695,6 +699,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelarCalibracion() {
         calibracion = null
+    }
+
+    fun avisar(texto: String) {
+        mensaje = Mensaje(texto, false)
     }
 
     fun avisarError(texto: String) {

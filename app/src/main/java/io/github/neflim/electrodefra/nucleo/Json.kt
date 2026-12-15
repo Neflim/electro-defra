@@ -187,6 +187,36 @@ fun libroDesdeJson(texto: String): Libro {
         TipoPunto(id, t.getString("nombre"), t.getString("letra"), t.getInt("color"), t.getBoolean("cuenta"), materiales)
     }
     val obras = raiz.getJSONArray("obras").lista { o ->
+        val ambientes = o.getJSONArray("ambientes").lista { a ->
+            Ambiente(
+                a.getLong("id"), a.getString("nombre"),
+                a.getDouble("x"), a.getDouble("y"), a.getDouble("ancho"), a.getDouble("alto"),
+                a.longONull("circuito"),
+                a.doubleONull("alturaTecho")?.takeIf { it.isFinite() && it > 0.0 },
+            )
+        }
+        val puntos = o.getJSONArray("puntos").lista { p ->
+            val fotosJson = p.optJSONArray("fotos")
+            val fotos = if (fotosJson == null) {
+                emptyList()
+            } else {
+                (0 until fotosJson.length()).mapNotNull { i ->
+                    fotosJson.optString(i, "").takeIf { it.isNotBlank() }
+                }
+            }
+            Punto(
+                p.getLong("id"),
+                p.getLong("tipo"),
+                p.getDouble("x"),
+                p.getDouble("y"),
+                p.longONull("circuito"),
+                p.optString("nota"),
+                fotos,
+                p.doubleONull("alturaPiso")?.takeIf { it.isFinite() && it >= 0.0 },
+            )
+        }
+        val idsAmbientes = ambientes.map { it.id }.toSet()
+        val idsPuntos = puntos.map { it.id }.toSet()
         Obra(
             id = o.getLong("id"),
             nombre = o.getString("nombre"),
@@ -196,14 +226,7 @@ fun libroDesdeJson(texto: String): Libro {
             estado = EstadoObra.desdeCodigo(o.optString("estado", "")),
             cliente = o.optString("cliente", ""),
             telefono = o.optString("telefono", ""),
-            ambientes = o.getJSONArray("ambientes").lista { a ->
-                Ambiente(
-                    a.getLong("id"), a.getString("nombre"),
-                    a.getDouble("x"), a.getDouble("y"), a.getDouble("ancho"), a.getDouble("alto"),
-                    a.longONull("circuito"),
-                    a.doubleONull("alturaTecho")?.takeIf { it.isFinite() && it > 0.0 },
-                )
-            },
+            ambientes = ambientes,
             disyuntores = o.optJSONArray("disyuntores")?.lista { d ->
                 Disyuntor(d.getLong("id"), d.getString("nombre"), d.intONull("amperaje"))
             }.orEmpty(),
@@ -221,26 +244,7 @@ fun libroDesdeJson(texto: String): Libro {
                     c.doubleONull("largo"),
                 )
             },
-            puntos = o.getJSONArray("puntos").lista { p ->
-                val fotosJson = p.optJSONArray("fotos")
-                val fotos = if (fotosJson == null) {
-                    emptyList()
-                } else {
-                    (0 until fotosJson.length()).mapNotNull { i ->
-                        fotosJson.optString(i, "").takeIf { it.isNotBlank() }
-                    }
-                }
-                Punto(
-                    p.getLong("id"),
-                    p.getLong("tipo"),
-                    p.getDouble("x"),
-                    p.getDouble("y"),
-                    p.longONull("circuito"),
-                    p.optString("nota"),
-                    fotos,
-                    p.doubleONull("alturaPiso")?.takeIf { it.isFinite() && it >= 0.0 },
-                )
-            },
+            puntos = puntos,
             // En versiones 1 y 2 no existía foto de fondo: queda en `null`.
             fondo = o.optJSONObject("fondo")?.let { f ->
                 val archivo = f.optString("archivo", "")
@@ -266,20 +270,25 @@ fun libroDesdeJson(texto: String): Libro {
                     validoHasta = valido,
                 )
             } ?: DatosPresupuesto(),
-            // En versiones 1..8 no existían puertas ni tramos de cableado: quedan vacíos.
+            // En versiones 1..8 no existían puertas ni tramos de cableado: quedan vacíos y se descartan huérfanos.
             puertas = o.optJSONArray("puertas")?.let { arr ->
                 (0 until arr.length()).mapNotNull { i ->
                     val pt = arr.getJSONObject(i)
+                    val ambId = pt.getLong("ambiente")
+                    if (ambId !in idsAmbientes) return@mapNotNull null
                     val lado = LadoPared.desdeCodigo(pt.optString("lado", "")) ?: return@mapNotNull null
                     val pos = pt.optDouble("posicion", Double.NaN)
                     val ancho = pt.optDouble("ancho", 0.8)
                     if (!pos.isFinite() || !ancho.isFinite() || ancho <= 0.0) return@mapNotNull null
-                    Puerta(pt.getLong("id"), pt.getLong("ambiente"), lado, pos, ancho)
+                    Puerta(pt.getLong("id"), ambId, lado, pos, ancho)
                 }
             }.orEmpty(),
             tramos = o.optJSONArray("tramos")?.let { arr ->
                 (0 until arr.length()).mapNotNull { i ->
                     val t = arr.getJSONObject(i)
+                    val desde = t.getLong("desde")
+                    val hasta = t.getLong("hasta")
+                    if (desde == hasta || desde !in idsPuntos || hasta !in idsPuntos) return@mapNotNull null
                     val colsJson = t.optJSONArray("colores")
                     val cols = if (colsJson == null) {
                         ColorCable.POR_DEFECTO
@@ -290,8 +299,8 @@ fun libroDesdeJson(texto: String): Libro {
                     }
                     TramoCable(
                         id = t.getLong("id"),
-                        desdePuntoId = t.getLong("desde"),
-                        hastaPuntoId = t.getLong("hasta"),
+                        desdePuntoId = desde,
+                        hastaPuntoId = hasta,
                         colores = cols,
                         distanciaManual = t.doubleONull("distancia")?.takeIf { it.isFinite() && it > 0.0 },
                         nota = t.optString("nota", ""),
