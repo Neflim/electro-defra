@@ -109,6 +109,16 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `ElectroViewModel.kt`, `ui/Obras.kt`: al cambiar una obra existente a `EstadoObra.Presupuestada`, aparece arriba en **Obras** una tarjeta destacada con el total estimado y botones **Generar PDF**, **Revisar presupuesto** (salta directo a la pestaña Resumen) y **Ahora no**.
 - **Pruebas y docs:** pruebas en `ObraTest.kt` para materiales por tipo, lista de materiales con tablero/cable/caño, redondeos de presupuesto en pesos enteros, JSON v6/v7/v8, texto/nombre de archivo de presupuesto y regla `debeOfrecerPdfPresupuesto`; `README.md` actualizado.
 
+### Optimización y arreglos (`1.1.0`)
+- **Núcleo, almacenamiento y APK liviano (`900b8a1`):**
+  - `app/build.gradle.kts`: `isShrinkResources = true`, `androidResources { localeFilters += listOf("es") }` y exclusión de `META-INF/androidx/**` / `LICENSE*` redundantes; redujo el APK release de **1.801 KB** a **~1.294 KB** (-28%).
+  - `nucleo/`: `sinTildes` / `normalizarEspacios` con `Regex` precompiladas compartidas entre `Modelo.kt`, `Avisos.kt`, `Materiales.kt` y `Texto.kt`; `ambienteEn` y `circuitoDeAmbiente` en una pasada sin alocar ni ordenar listas; `estados`, `sinCircuito` y `puntosConNotaOFoto` con mapas precalculados; `porTipoEnAmbiente` y `avisosSeparados`; blindaje contra `"dias": null` (`NaN`) en `Json.kt`.
+  - `Almacen.kt`, `Fondos.kt`, `ElectroViewModel.kt`: rotación automática de respaldos (últimos 14 diarios y últimos 3 `.zip` previos a restaurar), limpieza de capturas temporales viejas de cámara (> 1 hora), fallback ante `AtomicMoveNotSupportedException` y omisión de escritura en disco en `modificar` cuando `nuevo == anterior`.
+- **Fluidez de Canvas/UI, PDFs y casos borde (`9b5047a`):**
+  - `ui/Plano.kt`: `rememberTextMeasurer(cacheSize = 64)`, `DatosDibujoPlano` y `PathEffect` memorizados con `remember(...)` para no ordenar ambientes ni recalcular circuitos en cada frame de zoom/arrastre; resguardo contra `escala <= 0f`; reset de `arrastre` al cambiar de obra; encuadre correcto al abrir una obra que solo tiene foto de fondo; eliminación del flash falso de error en `VisorFoto` mientras carga el `Bitmap`; `MiniaturaFotoPunto` con clave por archivo; `PanelAmbiente` usando `porTipoEnAmbiente`.
+  - `ui/App.kt`, `Circuitos.kt`, `Tablero.kt`, `Resumen.kt`, `Ajustes.kt`, `Obras.kt`: memorización con `remember(...)` de `estados`, `sueltos`, `avisosSeparados`, `materialesDeObra`, `calcularPresupuesto`, `catalogoMateriales`, etc. (eliminando ejecuciones cuadruplicadas de `obra.avisos`).
+  - `ui/PdfPlano.kt`, `PdfPresupuesto.kt`, `Iconos.kt`: utilidades y constantes A4 unificadas (`prepararArchivoExportado` solo borra PDFs viejos > 1 hora para no pisar exportaciones consecutivas de plano y presupuesto), reutilización de `Paint` fuera de loops y eliminación de `Iconos.Casa` sin usar.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -137,9 +147,10 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Lista inicial de materiales por tipo de punto:** se cargaron ejemplos típicos de obra residencial argentina (`MATERIALES_INICIALES`), todos editables desde Ajustes; ajustar los nombres/cantidades por defecto cuando el electricista pase la lista definitiva de su padre.
 - **Pruebas visuales en celular real (v1.0.0):** validar en campo el PDF del plano (con fotos y tablero), el PDF de presupuesto por WhatsApp, el reordenamiento por arrastre en Tablero y el tacto de los controles en ambos temas (claro/oscuro). *(Confirmado por el electricista: duplicar un subambiente conserva el circuito heredado del sector tal como quedó implementado.)*
 
-### Mejoras menores / ideas post 1.0
+### Próxima etapa planificada (`1.2.0` — pedido del electricista)
+- Fondo transparente / atenuación del plano para marcar el **cableado con colores reales** (negro, verde con amarillo para tierra, azul, rojo, blanco, violeta, amarillo).
+- **Distancias y cotas de ubicación:** distancia entre cajas conectadas, distancia a esquinas/paredes, puertas, altura desde el piso y al techo, todo exportable al PDF.
 - Evaluar a futuro una variante visual del **Tablero** integrado arriba/abajo dentro de la pestaña **Circuitos** para compararla con la cuarta pestaña actual.
-- Ajustes menores y fixes según feedback de uso real en obra.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).
