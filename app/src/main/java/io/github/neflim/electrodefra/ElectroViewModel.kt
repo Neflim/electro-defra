@@ -316,6 +316,22 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Copia el ambiente con sus puntos a la derecha y deja elegida la copia para acomodarla. */
+    fun duplicarAmbiente(ambiente: Long) {
+        val id = obraId ?: return
+        var copiaId: Long? = null
+        val listo = modificar(registrarHistorial = true) { l ->
+            val nuevo = l.duplicarAmbiente(id, ambiente)
+            val copia = nuevo.obra(id)?.ambientes?.lastOrNull()
+            copiaId = copia?.id
+            nuevo to (copia?.let { "Ambiente duplicado: ${it.nombre}" } ?: "Ambiente duplicado")
+        }
+        if (listo && copiaId != null) {
+            modo = Modo.Elegir
+            seleccion = Seleccion.DeAmbiente(copiaId!!)
+        }
+    }
+
     fun ponerPunto(x: Double, y: Double) {
         val id = obraId ?: return
         val tipo = (modo as? Modo.Poner)?.tipo ?: return

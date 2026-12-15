@@ -25,6 +25,9 @@ const val LADO_MAXIMO = 100.0
 /** Cuántos cambios se guardan en memoria para deshacer en la obra abierta. */
 const val LIMITE_HISTORIAL = 30
 
+/** Separación en metros a la derecha cuando se duplica un ambiente. */
+const val SEPARACION_DUPLICADO = 0.5
+
 /**
  * Una clase de punto: toma, luz, térmica… Cada una con su color y una letra,
  * porque con el sol en la pantalla los colores solos se confunden.
@@ -278,6 +281,37 @@ data class Libro(
     fun borrarAmbiente(obraId: Long, id: Long): Libro =
         conObra(obraId) { o -> o.copy(ambientes = o.ambientes.filterNot { it.id == id }) }
 
+    /**
+     * Duplica un ambiente y los puntos que pertenecen a él, 0,5 m a la derecha.
+     * La copia queda al final de [Obra.ambientes] con nombre «Nombre (2)» (o el siguiente libre)
+     * y el mismo circuito. Si heredaba el circuito de un sector contenedor, conserva ese circuito.
+     */
+    fun duplicarAmbiente(obraId: Long, id: Long): Libro {
+        val o = obra(obraId) ?: throw Aviso("Esa obra ya no existe")
+        val a = o.ambiente(id) ?: throw Aviso("Ese ambiente ya no existe")
+        val nuevoX = redondear(a.x + a.ancho + SEPARACION_DUPLICADO)
+        val dx = nuevoX - a.x
+        var siguienteId = ultimoId + 1
+        val copiaAmbiente = a.copy(
+            id = siguienteId,
+            nombre = nombreCopia(a.nombre, o.ambientes.map { it.nombre }),
+            x = nuevoX,
+            circuito = a.circuito ?: o.circuitoDeAmbiente(a),
+        )
+        val puntosCopia = o.puntos
+            .filter { o.ambienteEn(it.x, it.y)?.id == a.id }
+            .map { p ->
+                siguienteId++
+                p.copy(id = siguienteId, x = p.x + dx)
+            }
+        return conObra(obraId) { actual ->
+            actual.copy(
+                ambientes = actual.ambientes + copiaAmbiente,
+                puntos = actual.puntos + puntosCopia,
+            )
+        }.copy(ultimoId = siguienteId)
+    }
+
     private fun conAmbiente(obraId: Long, id: Long, cambio: (Ambiente) -> Ambiente): Libro = conObra(obraId) { o ->
         if (o.ambiente(id) == null) throw Aviso("Ese ambiente ya no existe")
         o.copy(ambientes = o.ambientes.map { if (it.id == id) cambio(it) else it })
@@ -454,3 +488,13 @@ fun leerMetros(texto: String, cual: String): Double {
 /** `"15"` → 15. */
 fun leerLimite(texto: String): Int =
     texto.trim().toIntOrNull() ?: throw Aviso("Escribí el límite de bocas en números")
+
+private val SUFIJO_COPIA = Regex("""\s+\(\d+\)$""")
+
+/** «Cocina» → «Cocina (2)», o el siguiente número libre si ese nombre ya existe. */
+private fun nombreCopia(nombre: String, existentes: List<String>): String {
+    val base = nombre.trim().replace(SUFIJO_COPIA, "").ifBlank { nombre.trim() }
+    var n = 2
+    while (existentes.any { it.equals("$base ($n)", ignoreCase = true) }) n++
+    return "$base ($n)"
+}

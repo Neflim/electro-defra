@@ -75,6 +75,12 @@ object Iconos {
         "M9 14 4 9l5-5",
         "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
     )
+    /** Copiar: dos hojas superpuestas (Lucide copy). */
+    val Copiar = icono(
+        "copiar",
+        "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+        "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+    )
     val Casa = icono(
         "casa",
         "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",

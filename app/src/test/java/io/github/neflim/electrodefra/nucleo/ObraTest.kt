@@ -279,4 +279,79 @@ class ObraTest {
         val h = Historial().registrar(l, igual)
         assertFalse(h.puedeDeshacer)
     }
+
+    @Test
+    fun duplicarAmbienteCopiaPuntosYCircuitosAlLado() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarCircuito(obra, "Especiales", 1, 15)
+        val c2 = l.ultimoId
+        l = l.agregarAmbiente(obra, 1.5, 1.5) // 0..3 x 0..3
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, toma, 1.0, 1.0) // hereda c1
+        l = l.agregarPunto(obra, toma, 2.0, 2.0) // circuito manual c2
+        l = l.cambiarPunto(obra, l.ultimoId, toma, c2, "heladera")
+        l = l.agregarPunto(obra, luz, 10.0, 10.0) // afuera: no debe duplicarse
+
+        l = l.duplicarAmbiente(obra, cocina)
+        val o = l.obra(obra)!!
+        assertEquals(2, o.ambientes.size)
+        val copia = o.ambientes.last()
+        assertEquals("Cocina (2)", copia.nombre)
+        assertEquals(3.5, copia.x, 0.0)
+        assertEquals(0.0, copia.y, 0.0)
+        assertEquals(3.0, copia.ancho, 0.0)
+        assertEquals(3.0, copia.alto, 0.0)
+        assertEquals(c1, copia.circuito)
+
+        // 3 originales + 2 duplicados.
+        assertEquals(5, o.puntos.size)
+        val puntosCopia = o.puntos.filter { o.ambienteEn(it.x, it.y)?.id == copia.id }
+        assertEquals(2, puntosCopia.size)
+        val heredado = puntosCopia.first { it.nota.isEmpty() }
+        val heladera = puntosCopia.first { it.nota == "heladera" }
+        assertEquals(4.5, heredado.x, 0.0)
+        assertEquals(1.0, heredado.y, 0.0)
+        assertNull(heredado.circuito)
+        assertEquals(c1, o.circuitoDe(heredado))
+        assertEquals(5.5, heladera.x, 0.0)
+        assertEquals(2.0, heladera.y, 0.0)
+        assertEquals(c2, heladera.circuito)
+        assertEquals(listOf(2, 2), o.estados(l.tipos).map { it.bocas })
+
+        // Duplicar «Cocina (2)» y volver a duplicar «Cocina» numeran sin repetir.
+        l = l.duplicarAmbiente(obra, copia.id)
+        assertEquals("Cocina (3)", l.obra(obra)!!.ambientes.last().nombre)
+        l = l.duplicarAmbiente(obra, cocina)
+        assertEquals("Cocina (4)", l.obra(obra)!!.ambientes.last().nombre)
+    }
+
+    @Test
+    fun duplicarAmbienteDentroDeSectorConservaCircuitoYNoRobaSubambientes() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 3.0, 3.0, 6.0, 6.0) // Sector 2: 0..6
+        val sector = l.ultimoId
+        l = l.cambiarAmbiente(obra, sector, "Sector 2", 6.0, 6.0, c1)
+        l = l.agregarAmbiente(obra, 1.0, 1.0, 2.0, 2.0) // Cocina: 0..2, hereda c1
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 2.0, 2.0, null)
+        l = l.agregarPunto(obra, toma, 0.5, 0.5) // en Cocina
+        l = l.agregarPunto(obra, luz, 4.0, 4.0) // en Sector 2 fuera de Cocina
+
+        // Duplicar Cocina conserva el circuito heredado del sector y su punto.
+        val conCocina2 = l.duplicarAmbiente(obra, cocina)
+        val cocina2 = conCocina2.obra(obra)!!.ambientes.last()
+        assertEquals("Cocina (2)", cocina2.nombre)
+        assertEquals(2.5, cocina2.x, 0.0)
+        assertEquals(c1, cocina2.circuito)
+        assertEquals(3, conCocina2.obra(obra)!!.puntos.size)
+
+        // Duplicar Sector 2 solo copia los puntos propios del sector, no los de Cocina.
+        val conSector2 = l.duplicarAmbiente(obra, sector)
+        val oSector = conSector2.obra(obra)!!
+        assertEquals(3, oSector.puntos.size)
+        val puntoCopiado = oSector.puntos.last()
+        assertEquals(10.5, puntoCopiado.x, 0.0)
+        assertEquals(luz, puntoCopiado.tipo)
+    }
 }

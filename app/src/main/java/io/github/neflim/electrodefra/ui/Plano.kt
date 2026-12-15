@@ -591,6 +591,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
                 Titulo(a.nombre)
                 Nota("${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}")
             }
+            BotonIcono(Iconos.Copiar, "Duplicar", { vm.duplicarAmbiente(a.id) })
             BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) Blanco else Gris)
             BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
         }
