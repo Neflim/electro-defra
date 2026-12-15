@@ -1,0 +1,75 @@
+# Notas de desarrollo — Electro Defra
+
+Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualquier desarrollador o IA pueda continuar desde acá sin perder contexto.
+
+---
+
+## 1. Qué se hizo en cada mejora y archivos tocados
+
+### Mejora 1: Deshacer en el plano (`6f3ac5a`)
+- **Núcleo:** se agregó `LIMITE_HISTORIAL = 30` y la estructura inmutable `Historial` en `app/src/main/java/io/github/neflim/electrodefra/nucleo/Modelo.kt` (registra libros anteriores ignorando cambios sin efecto real y recorta a los últimos 30 pasos).
+- **ViewModel:** en `app/src/main/java/io/github/neflim/electrodefra/ElectroViewModel.kt`, `modificar(registrarHistorial = ...)` apila los cambios de la obra abierta (ambientes, puntos y circuitos) en memoria sin escribir el historial a disco, y `deshacer()` restaura el `Libro` anterior, lo guarda en `Almacen`, ajusta la selección si el elemento elegido dejó de existir y muestra «Cambio deshecho».
+- **UI:**
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Iconos.kt`: ícono `Iconos.Deshacer` (trazo Lucide `undo-2`).
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Piezas.kt`: parámetro opcional `habilitado` en `BotonIcono`.
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Plano.kt`: botón flotante **Deshacer** arriba a la derecha al lado de **Encuadrar**.
+- **Pruebas y docs:** `ObraTest.kt` (`historialDeshaceEnOrdenYRespetaLimite`, `historialIgnoraCambiosVacios`) y `README.md`.
+
+### Mejora 2: Duplicar un ambiente con sus puntos (`aa9a058`)
+- **Núcleo:** `SEPARACION_DUPLICADO = 0.5`, `Libro.duplicarAmbiente(obraId, id)` y `nombreCopia(...)` en `app/src/main/java/io/github/neflim/electrodefra/nucleo/Modelo.kt`. Crea la copia 0,5 m a la derecha (alineada a 25 cm), con nombre `Nombre (2)` (o el siguiente libre sin anidar `(2) (2)`), y copia los puntos propios del ambiente desplazados con el mismo `dx`, conservando sus circuitos y notas.
+- **ViewModel:** `duplicarAmbiente(ambiente)` en `ElectroViewModel.kt` (registrado en `Historial` para poder deshacerlo de una sola vez, y deja seleccionada la copia nueva para arrastrarla enseguida).
+- **UI:**
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Iconos.kt`: ícono `Iconos.Copiar` (trazo Lucide `copy`).
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Plano.kt`: botón **Duplicar** en la cabecera de `PanelAmbiente`.
+- **Pruebas y docs:** `ObraTest.kt` (`duplicarAmbienteCopiaPuntosYCircuitosAlLado`, `duplicarAmbienteDentroDeSectorConservaCircuitoYNoRobaSubambientes`) y `README.md`.
+
+### Mejora 3: Exportar el plano a PDF (`c504440`)
+- **Núcleo:** `EncuadrePlano`, `encuadrarPlano(...)` (calcula escala 1:1 y centrado para un recuadro con margen) y `nombreArchivoPdf(...)` (limpia acentos y caracteres no alfanuméricos) en `app/src/main/java/io/github/neflim/electrodefra/nucleo/Texto.kt`.
+- **Generación y compartido de PDF:**
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/PdfPlano.kt`: dibuja páginas A4 (595×842 pt) sobre fondo blanco con `android.graphics.pdf.PdfDocument` (sin librerías nuevas): encabezado, plano a escala con grilla suave, ambientes, puntos con color/letra/marca de circuito manual y barra de escala exacta, leyenda de tipos, tarjetas de circuitos con conteo/estado, resumen por ambiente paginado automáticamente y totales. Escribe el archivo en `cacheDir/exportados/` (limpiando temporales viejos) y lo comparte con `Intent.ACTION_SEND`, `FLAG_GRANT_READ_URI_PERMISSION` y `ClipData`.
+  - `app/src/main/AndroidManifest.xml` y `app/src/main/res/xml/rutas_archivos.xml`: configuración de `androidx.core.content.FileProvider` con authority `${applicationId}.archivos`.
+- **UI:**
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Iconos.kt`: ícono `Iconos.Documento` (trazo Lucide `file-text`).
+  - `app/src/main/java/io/github/neflim/electrodefra/ui/Resumen.kt`: botones **Exportar plano en PDF** y **Compartir resumen en texto** (a ancho completo para no cortarse con fuentes grandes).
+- **Pruebas y docs:** `ObraTest.kt` (`encuadrePdfCentraTodoDentroDelRecuadro`, `nombreArchivoPdfLimpiaAcentosYSimbolos`) y `README.md`.
+
+### Mejora 4: Estado de la obra y datos del cliente (`8982bf1`)
+- **Núcleo:** en `app/src/main/java/io/github/neflim/electrodefra/nucleo/Modelo.kt` se agregó `VERSION_DATOS = 2`, `enum class EstadoObra` (`Relevada`, `Presupuestada`, `EnCurso`, `Terminada`), campos `estado`, `cliente` y `telefono` en `Obra`, parámetros opcionales en `agregarObra`/`cambiarObra` y `Libro.obrasPorEstado(estado)`.
+- **JSON:** `app/src/main/java/io/github/neflim/electrodefra/nucleo/Json.kt` subió `VERSION_ACTUAL` a `VERSION_DATOS` (2), serializa `estado` (por código estable en minúsculas), `cliente` y `telefono`, y mantiene compatibilidad hacia atrás con archivos versión 1 (cargan como `Relevada` con cliente/teléfono vacíos).
+- **Resumen y PDF:** `Texto.kt` y `PdfPlano.kt` ahora muestran también el estado y los datos del cliente/teléfono cuando están cargados.
+- **ViewModel y UI:**
+  - `ElectroViewModel.kt`: `FormObra` incluye `estado`, `cliente`, `telefono`; se sumó `filtroEstado` en el ViewModel.
+  - `Piezas.kt`: `Campo` acepta `tipoTeclado: KeyboardType?` opcional (usado para `KeyboardType.Phone` en el teléfono).
+  - `Obras.kt`: barra de filtro por estado (`Todas` + los 4 estados con color), chip de estado y datos de cliente/teléfono en `TarjetaObra`, y nuevos campos en `FormularioObra`.
+  - `App.kt`: el subtítulo del encabezado de la obra muestra cliente y/o dirección.
+- **Pruebas y docs:** `ObraTest.kt` (`estadoDatosDeClienteYFiltroPorEstado`, `leeJsonVersionUnoSinEstadoNiCliente`, y ampliación de `idaYVueltaPorJson`) y `README.md`.
+
+---
+
+## 2. Decisiones tomadas y por qué
+
+- **`Historial` puro en el núcleo y vaciado ante cambios globales:** modelar la pila como `data class` inmutable en `Modelo.kt` permite probar el tope de 30 y el descarte de cambios vacíos en JUnit sin Android. Como cada snapshot es un `Libro` completo (con todas las obras y tipos), cualquier modificación global (crear/editar/borrar obras o tipos de punto, cambiar de obra o restaurar copia) limpia `historial` para que deshacer dentro de una obra nunca pise cambios hechos en otra pantalla.
+- **Separación de 0,5 m y selección de puntos por `ambienteEn` al duplicar:** 0,5 m a la derecha (definido con Josué) evita que un punto apoyado en la pared derecha quede dentro del borde (`BORDE = 0.001`) de ambos ambientes. Además se filtran los puntos por `o.ambienteEn(p.x, p.y)?.id == a.id` para coincidir exactamente con el conteo que muestra `PanelAmbiente`/`resumenPorAmbiente()` y no copiar puntos de un subambiente contenido o de un ambiente pegado.
+- **Circuito heredado al duplicar un subambiente:** si un ambiente no tiene circuito propio porque lo heredaba de un sector contenedor (ej. Cocina dentro de Sector 2), al duplicarlo se copia `a.circuito ?: o.circuitoDeAmbiente(a)` para que la copia conserve el mismo circuito aunque caiga fuera del sector. Queda marcado como decisión revisable con el electricista.
+- **`FileProvider` sin dependencias nuevas:** `androidx.core.content.FileProvider` ya llega transitivamente por `androidx.activity:activity-compose`, por lo que no se agregó ninguna librería en `app/build.gradle.kts`. Se validó con `assembleRelease` (R8/ProGuard + `lintVitalRelease`).
+- **Colores de alto contraste en PDF:** sobre papel blanco A4 los textos de estado (verde/ámbar/rojo) y los bordes de ambientes usan versiones oscurecidas para leerse bien tanto en pantalla como impresos, manteniendo la paleta de 8 colores para los círculos de puntos y chips de circuitos.
+- **Códigos explícitos de `EstadoObra` en JSON:** guardar `"relevada"`, `"presupuestada"`, `"en_curso"`, `"terminada"` en vez de `enum.name` evita romper datos guardados si algún día se renombra un valor del enum. Compartir `VERSION_DATOS` entre `Modelo.kt` y `Json.kt` mantiene sincronizada la versión por defecto de `Libro` con la que devuelve `libroDesdeJson`.
+
+---
+
+## 3. Pendiente, a confirmar y problemas encontrados
+
+### A confirmar / revisar con el electricista
+- **Duplicar un subambiente que heredaba circuito de un sector:** confirmar si prefiere que la copia conserve ese circuito asignado (comportamiento actual) o que quede en `null` (sin circuito) para asignarlo a mano después.
+- **Pruebas visuales en celular real:** las 26 pruebas del núcleo y `assembleRelease` pasan, pero conviene probar en teléfono el PDF compartido por WhatsApp/visor PDF (tamaños de texto, planos con muchos ambientes/puntos y paginación de 2+ páginas) y el tacto de los botones **Deshacer** y **Duplicar** en el plano.
+
+### Pendiente para etapas futuras (no tocado en esta tanda)
+- Materiales automáticos y presupuesto (espera definición del electricista).
+- Tipo de circuito (luces/tomas/especial), vista de tablero y avisos reglamentarios por ambiente.
+- Foto de fondo para calcar un plano en papel, encastre automático de paredes y fotos por punto.
+- Aviso menor preexistente al compilar: `BasicTextField(value, onValueChange, ...)` en `ui/Piezas.kt` está marcado como deprecated en Compose BOM `2026.12.00` (conviene migrarlo a `TextFieldState` en una refactorización aparte si se actualiza Compose).
+
+### Problemas de entorno encontrados en la PC de desarrollo
+1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).
+2. **Comilla suelta en `PATH` de Windows rompía `:app:testDebugUnitTest`:** el `PATH` del sistema tenía una comilla doble al final de `C:\Program Files\Microsoft SQL Server\170\DTS\Binn"`, lo que cortaba `-Djava.library.path=...` al lanzar `Gradle Test Executor 1` (`ClassNotFoundException: Files`). En PowerShell se resolvió por sesión con `$env:Path = $env:Path.Replace('"', '')` antes de correr `.\gradlew.bat`. Conviene quitar esa comilla de las variables de entorno de Windows en algún momento.
+3. **Finales de línea al crear archivos nuevos en Windows:** `git` avisó LF→CRLF en `PdfPlano.kt` y `rutas_archivos.xml` por `core.autocrlf`; `gradlew` sigue en `100755` con LF garantizado por `.gitattributes`.
