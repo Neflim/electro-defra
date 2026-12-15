@@ -95,6 +95,12 @@ object Iconos {
         "M7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
         "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
     )
+    /** Cámara para sacar foto a un punto (Lucide camera). */
+    val Camara = icono(
+        "camara",
+        "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z",
+        "M12 10a3 3 0 1 0 0 6a3 3 0 1 0 0-6z",
+    )
     val Casa = icono(
         "casa",
         "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",

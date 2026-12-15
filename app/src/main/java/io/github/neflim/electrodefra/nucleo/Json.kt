@@ -80,6 +80,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("y", cm(p.y))
                     .put("circuito", p.circuito ?: JSONObject.NULL)
                     .put("nota", p.nota)
+                    .put("fotos", JSONArray(p.fotos))
             },
         ),
     )
@@ -124,7 +125,23 @@ fun libroDesdeJson(texto: String): Libro {
                 Circuito(c.getLong("id"), c.getString("nombre"), c.getInt("color"), c.getInt("limite"))
             },
             puntos = o.getJSONArray("puntos").lista { p ->
-                Punto(p.getLong("id"), p.getLong("tipo"), p.getDouble("x"), p.getDouble("y"), p.longONull("circuito"), p.optString("nota"))
+                val fotosJson = p.optJSONArray("fotos")
+                val fotos = if (fotosJson == null) {
+                    emptyList()
+                } else {
+                    (0 until fotosJson.length()).mapNotNull { i ->
+                        fotosJson.optString(i, "").takeIf { it.isNotBlank() }
+                    }
+                }
+                Punto(
+                    p.getLong("id"),
+                    p.getLong("tipo"),
+                    p.getDouble("x"),
+                    p.getDouble("y"),
+                    p.longONull("circuito"),
+                    p.optString("nota"),
+                    fotos,
+                )
             },
             // En versiones 1 y 2 no existía foto de fondo: queda en `null`.
             fondo = o.optJSONObject("fondo")?.let { f ->

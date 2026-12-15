@@ -12,7 +12,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 3
+const val VERSION_DATOS = 4
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -76,6 +76,8 @@ data class Punto(
     /** `null`: el del ambiente donde está. */
     val circuito: Long? = null,
     val nota: String = "",
+    /** Nombres de archivo dentro de `filesDir/fotos/`, por ejemplo `14-1.jpg`. */
+    val fotos: List<String> = emptyList(),
 )
 
 /** Cómo está un circuito: cuántas bocas lleva contra su límite. */
@@ -424,7 +426,8 @@ data class Libro(
             .filter { o.ambienteEn(it.x, it.y)?.id == a.id }
             .map { p ->
                 siguienteId++
-                p.copy(id = siguienteId, x = p.x + dx)
+                // Las fotos pertenecen a la caja física del punto original, no a la copia.
+                p.copy(id = siguienteId, x = p.x + dx, fotos = emptyList())
             }
         return conObra(obraId) { actual ->
             actual.copy(
@@ -496,6 +499,36 @@ data class Libro(
 
     fun borrarPunto(obraId: Long, id: Long): Libro =
         conObra(obraId) { o -> o.copy(puntos = o.puntos.filterNot { it.id == id }) }
+
+    /** Agrega el nombre de una foto guardada en `filesDir/fotos/` al punto. */
+    fun agregarFotoPunto(obraId: Long, puntoId: Long, archivo: String): Libro {
+        if (archivo.isBlank()) throw Aviso("Falta el archivo de la foto")
+        return conPunto(obraId, puntoId) { p ->
+            if (archivo in p.fotos) p else p.copy(fotos = p.fotos + archivo)
+        }
+    }
+
+    /** Quita una foto de un punto. */
+    fun borrarFotoPunto(obraId: Long, puntoId: Long, archivo: String): Libro =
+        conPunto(obraId, puntoId) { p -> p.copy(fotos = p.fotos.filterNot { it == archivo }) }
+
+    /**
+     * Próximo nombre de archivo `<puntoId>-<n>.jpg` que no choque con las fotos actuales del punto.
+     */
+    fun siguienteNombreFotoPunto(obraId: Long, puntoId: Long): String {
+        val p = obra(obraId)?.punto(puntoId) ?: throw Aviso("Ese punto ya no existe")
+        val prefijo = "$puntoId-"
+        val usados = p.fotos.mapNotNull { nombre ->
+            if (nombre.startsWith(prefijo) && nombre.endsWith(".jpg")) {
+                nombre.removePrefix(prefijo).removeSuffix(".jpg").toIntOrNull()
+            } else {
+                null
+            }
+        }.toSet()
+        var n = 1
+        while (n in usados) n++
+        return "$puntoId-$n.jpg"
+    }
 
     private fun conPunto(obraId: Long, id: Long, cambio: (Punto) -> Punto): Libro = conObra(obraId) { o ->
         if (o.punto(id) == null) throw Aviso("Ese punto ya no existe")

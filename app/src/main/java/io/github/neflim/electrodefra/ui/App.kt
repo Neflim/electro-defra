@@ -61,7 +61,7 @@ fun Pagina(contenido: LazyListScope.() -> Unit) {
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun App(vm: ElectroViewModel) {
-    BackHandler(enabled = vm.pantalla != Pantalla.Obras || vm.formObra.abierto) { vm.volver() }
+    BackHandler(enabled = vm.fotoAbierta != null || vm.pantalla != Pantalla.Obras || vm.formObra.abierto) { vm.volver() }
 
     val c = colores
     Surface(
@@ -69,9 +69,10 @@ fun App(vm: ElectroViewModel) {
         color = c.fondo,
         contentColor = c.texto,
     ) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Box(Modifier.fillMaxSize()) {
             val obra = vm.obra
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 val error = vm.errorDeCarga
                 when {
                     error != null -> SinDatos(vm, error)
@@ -96,6 +97,11 @@ fun App(vm: ElectroViewModel) {
             // Con el teclado abierto la barra solo quitaría lugar.
             if (vm.errorDeCarga == null && vm.pantalla == Pantalla.Obra && obra != null && !WindowInsets.isImeVisible) {
                 Barra(vm, alerta = obra.pasados(vm.libro.tipos) > 0 || obra.sinCircuito(vm.libro.tipos).isNotEmpty())
+            }
+            }
+            val foto = vm.fotoAbierta
+            if (foto != null && obra != null) {
+                VisorFoto(vm, obra, foto)
             }
         }
     }

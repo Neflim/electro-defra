@@ -31,7 +31,8 @@
    adentro van a ese circuito.
 4. **Puntos:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y tocá el plano
    para ir poniéndolos. Cada vez que ponés uno, la app muestra cómo va el circuito
-   («Toma en Circuito 1: 11 de 15»).
+   («Toma en Circuito 1: 11 de 15»). Al tocar un punto podés dejarle una nota y sacarle o adjuntar
+   fotos (por ejemplo, la caja antes de taparla), verlas a pantalla completa con zoom y borrarlas.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó).
 6. **Resumen:** lo que hay en cada ambiente y en toda la obra. **Exportar plano en PDF** genera

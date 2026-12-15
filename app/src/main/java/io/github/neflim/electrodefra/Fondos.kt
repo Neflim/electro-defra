@@ -8,6 +8,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
 import io.github.neflim.electrodefra.nucleo.Aviso
 import java.io.File
 import java.io.FileOutputStream
@@ -16,27 +17,95 @@ import java.nio.file.StandardCopyOption
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-// Importa, orienta y achica la foto del plano en papel a filesDir/fondos/<obraId>.jpg.
+// Importa, orienta y achica imágenes locales:
+// - fondos de plano en filesDir/fondos/<obraId>.jpg (máx. 2000 px)
+// - fotos de puntos en filesDir/fotos/<puntoId>-<n>.jpg (máx. 1600 px)
 
 const val MAX_LADO_FONDO = 2000
+const val MAX_LADO_FOTO_PUNTO = 1600
 private const val CALIDAD_JPG = 85
 
-/** Datos de una foto recién copiada a la carpeta de fondos. */
+/** Datos de una foto recién copiada a la carpeta privada de la app. */
 data class FondoImportado(val archivo: String, val anchoPx: Int, val altoPx: Int)
 
 fun carpetaFondos(contexto: Context): File = File(contexto.filesDir, "fondos")
+fun carpetaFotos(contexto: Context): File = File(contexto.filesDir, "fotos")
 
 /**
  * Copia la imagen elegida a `filesDir/fondos/<obraId>.jpg`, corrigiendo la orientación EXIF
- * y achicándola a [MAX_LADO_FONDO] px en su lado mayor para que ocupe poco lugar y memoria.
+ * y achicándola a [MAX_LADO_FONDO] px en su lado mayor.
  */
 fun importarFondo(contexto: Context, obraId: Long, uri: Uri): FondoImportado {
+    val nombre = "$obraId.jpg"
+    val (w, h) = importarImagen(contexto, uri, carpetaFondos(contexto), nombre, MAX_LADO_FONDO)
+    return FondoImportado(nombre, w, h)
+}
+
+/**
+ * Copia la foto elegida o recién sacada a `filesDir/fotos/<nombre>`, corrigiendo EXIF
+ * y achicándola a [MAX_LADO_FOTO_PUNTO] px en su lado mayor.
+ */
+fun importarFotoPunto(contexto: Context, uri: Uri, nombreArchivo: String): String {
+    importarImagen(contexto, uri, carpetaFotos(contexto), nombreArchivo, MAX_LADO_FOTO_PUNTO)
+    return nombreArchivo
+}
+
+/** Crea un archivo temporal en `cacheDir/camara/` y su Uri de FileProvider para `TakePicture`. */
+fun crearDestinoCamara(contexto: Context): Pair<File, Uri> {
+    val carpeta = File(contexto.cacheDir, "camara").apply { mkdirs() }
+    val archivo = File(carpeta, "captura-${System.currentTimeMillis()}.jpg")
+    val uri = FileProvider.getUriForFile(contexto, "${contexto.packageName}.archivos", archivo)
+    return archivo to uri
+}
+
+/** Carga la foto de fondo desde `filesDir/fondos/`, o `null` si no existe. */
+fun cargarBitmapFondo(contexto: Context, archivo: String): ImageBitmap? =
+    cargarBitmapEn(carpetaFondos(contexto), archivo, maxLado = 0)
+
+/** Carga una foto de punto desde `filesDir/fotos/` (con [maxLado] > 0 decodifica miniatura liviana). */
+fun cargarBitmapFotoPunto(contexto: Context, archivo: String, maxLado: Int = 0): ImageBitmap? =
+    cargarBitmapEn(carpetaFotos(contexto), archivo, maxLado)
+
+fun borrarArchivoFondo(contexto: Context, archivo: String?) {
+    if (archivo.isNullOrBlank()) return
+    File(carpetaFondos(contexto), archivo).takeIf { it.exists() }?.delete()
+}
+
+fun borrarArchivoFotoPunto(contexto: Context, archivo: String?) {
+    if (archivo.isNullOrBlank()) return
+    File(carpetaFotos(contexto), archivo).takeIf { it.exists() }?.delete()
+}
+
+private fun cargarBitmapEn(carpeta: File, archivo: String, maxLado: Int): ImageBitmap? {
+    val f = File(carpeta, archivo)
+    if (!f.exists()) return null
+    val opts = BitmapFactory.Options()
+    if (maxLado > 0) {
+        opts.inJustDecodeBounds = true
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        val lado = max(opts.outWidth, opts.outHeight)
+        var muestra = 1
+        while (lado / (muestra * 2) >= maxLado) muestra *= 2
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = muestra
+    }
+    return BitmapFactory.decodeFile(f.absolutePath, opts)?.asImageBitmap()
+}
+
+private fun importarImagen(
+    contexto: Context,
+    uri: Uri,
+    carpeta: File,
+    nombre: String,
+    maxLado: Int,
+): Pair<Int, Int> {
     val resolver = contexto.contentResolver
 
     // 1. Leer orientación EXIF (las fotos de cámara suelen venir giradas 90°).
     val orientacion = try {
-        resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
-            ?: ExifInterface.ORIENTATION_NORMAL
+        resolver.openInputStream(uri)?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
     } catch (_: Exception) {
         ExifInterface.ORIENTATION_NORMAL
     }
@@ -51,7 +120,7 @@ fun importarFondo(contexto: Context, obraId: Long, uri: Uri): FondoImportado {
 
     var muestra = 1
     val ladoOriginal = max(limites.outWidth, limites.outHeight)
-    while (ladoOriginal / (muestra * 2) >= MAX_LADO_FONDO) {
+    while (ladoOriginal / (muestra * 2) >= maxLado) {
         muestra *= 2
     }
 
@@ -63,10 +132,10 @@ fun importarFondo(contexto: Context, obraId: Long, uri: Uri): FondoImportado {
     val orientado = aplicarOrientacion(decodificado, orientacion)
     if (orientado !== decodificado) decodificado.recycle()
 
-    // 4. Achicar exactamente a MAX_LADO_FONDO si todavía supera ese tamaño.
+    // 4. Achicar exactamente a maxLado si todavía supera ese tamaño.
     val lado = max(orientado.width, orientado.height)
-    val finalBitmap = if (lado > MAX_LADO_FONDO) {
-        val factor = MAX_LADO_FONDO.toFloat() / lado
+    val finalBitmap = if (lado > maxLado) {
+        val factor = maxLado.toFloat() / lado
         val nuevoAncho = (orientado.width * factor).roundToInt().coerceAtLeast(1)
         val nuevoAlto = (orientado.height * factor).roundToInt().coerceAtLeast(1)
         Bitmap.createScaledBitmap(orientado, nuevoAncho, nuevoAlto, true).also {
@@ -78,8 +147,7 @@ fun importarFondo(contexto: Context, obraId: Long, uri: Uri): FondoImportado {
 
     val anchoFinal = finalBitmap.width
     val altoFinal = finalBitmap.height
-    val nombre = "$obraId.jpg"
-    val carpeta = carpetaFondos(contexto).apply { mkdirs() }
+    carpeta.mkdirs()
     val destino = File(carpeta, nombre)
     val temporal = File(carpeta, "$nombre.tmp")
     try {
@@ -99,21 +167,7 @@ fun importarFondo(contexto: Context, obraId: Long, uri: Uri): FondoImportado {
         finalBitmap.recycle()
         if (temporal.exists()) temporal.delete()
     }
-    return FondoImportado(nombre, anchoFinal, altoFinal)
-}
-
-/** Carga la foto desde `filesDir/fondos/`, o devuelve `null` si el archivo no está en este celular. */
-fun cargarBitmapFondo(contexto: Context, archivo: String): ImageBitmap? {
-    val f = File(carpetaFondos(contexto), archivo)
-    if (!f.exists()) return null
-    return BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
-}
-
-/** Borra el archivo local de la foto si existe. */
-fun borrarArchivoFondo(contexto: Context, archivo: String?) {
-    if (archivo.isNullOrBlank()) return
-    val f = File(carpetaFondos(contexto), archivo)
-    if (f.exists()) f.delete()
+    return anchoFinal to altoFinal
 }
 
 private fun aplicarOrientacion(bitmap: Bitmap, orientacion: Int): Bitmap {

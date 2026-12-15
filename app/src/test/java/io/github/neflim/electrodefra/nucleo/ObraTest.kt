@@ -641,4 +641,66 @@ class ObraTest {
         assertEquals(EstadoObra.EnCurso, o.estado)
         assertNull(o.fondo)
     }
+
+    @Test
+    fun fotosEnPuntoNombresUnicosDuplicadoYJson() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        val amb = l.ultimoId
+        l = l.cambiarAmbiente(obra, amb, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, toma, 1.0, 1.0)
+        val p = l.ultimoId
+
+        val f1 = l.siguienteNombreFotoPunto(obra, p)
+        assertEquals("$p-1.jpg", f1)
+        l = l.agregarFotoPunto(obra, p, f1)
+        val f2 = l.siguienteNombreFotoPunto(obra, p)
+        assertEquals("$p-2.jpg", f2)
+        l = l.agregarFotoPunto(obra, p, f2)
+        assertEquals(listOf(f1, f2), l.obra(obra)!!.punto(p)!!.fotos)
+
+        // Ida y vuelta por JSON v4 conserva las fotos.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        assertEquals(listOf(f1, f2), vuelta.obra(obra)!!.punto(p)!!.fotos)
+
+        // Duplicar el ambiente no comparte los archivos de foto del punto original.
+        val duplicado = l.duplicarAmbiente(obra, amb)
+        val puntoCopia = duplicado.obra(obra)!!.puntos.last()
+        assertTrue(puntoCopia.fotos.isEmpty())
+
+        // Borrar la primera foto y pedir nombre nuevo no choca con la restante.
+        l = l.borrarFotoPunto(obra, p, f1)
+        assertEquals(listOf(f2), l.obra(obra)!!.punto(p)!!.fotos)
+        assertEquals("$p-1.jpg", l.siguienteNombreFotoPunto(obra, p))
+    }
+
+    @Test
+    fun leeJsonVersionTresSinFotosEnPuntos() {
+        val jsonV3 = """
+            {
+              "version": 3,
+              "ultimoId": 8,
+              "tipos": [{"id": 2, "nombre": "Luz", "letra": "L", "color": 0, "cuenta": true}],
+              "obras": [
+                {
+                  "id": 6,
+                  "nombre": "Obra v3",
+                  "direccion": "",
+                  "creada": "2026-12-15",
+                  "estado": "relevada",
+                  "cliente": "",
+                  "telefono": "",
+                  "ambientes": [],
+                  "circuitos": [{"id": 7, "nombre": "Circuito 1", "color": 0, "limite": 15}],
+                  "puntos": [{"id": 8, "tipo": 2, "x": 1.0, "y": 1.0, "circuito": null, "nota": "caja"}],
+                  "fondo": null
+                }
+              ]
+            }
+        """.trimIndent()
+        val libro = libroDesdeJson(jsonV3)
+        assertEquals(VERSION_DATOS, libro.version)
+        assertTrue(libro.obras.single().puntos.single().fotos.isEmpty())
+    }
 }

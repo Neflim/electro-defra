@@ -44,9 +44,12 @@ sealed interface Seleccion {
 }
 
 /** Lo que se puede borrar. Borrar pide un segundo toque de confirmación. */
-data class Borrable(val tipo: Tipo, val id: Long) {
-    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto, Fondo }
+data class Borrable(val tipo: Tipo, val id: Long, val extra: String = "") {
+    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto, Fondo, FotoPunto }
 }
+
+/** Foto de un punto abierta a pantalla completa en el visor con zoom. */
+data class FotoAbierta(val puntoId: Long, val archivo: String)
 
 /** Paso actual al calibrar la escala de la foto de fondo con dos puntos. */
 sealed interface Calibracion {
@@ -153,7 +156,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     var fondoVisible by mutableStateOf(true)
     var moverFondoActivo by mutableStateOf(false)
     var calibracion by mutableStateOf<Calibracion?>(null)
-    /** Sube al reemplazar o quitar la foto para recargar el Bitmap del mismo nombre de archivo. */
+    /** Foto de punto abierta a pantalla completa, o `null`. */
+    var fotoAbierta by mutableStateOf<FotoAbierta?>(null)
+    /** Archivo temporal en `cacheDir/camara/` mientras está abierta la cámara (sobrevive a rotaciones). */
+    var capturaCamaraPendiente: Triple<Long, java.io.File, Uri>? = null
+    /** Sube al reemplazar o quitar una foto para recargar Bitmaps desde disco. */
     var versionFondo by mutableIntStateOf(0)
         private set
 
@@ -260,6 +267,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         panelFondoAbierto = false
         moverFondoActivo = false
         calibracion = null
+        fotoAbierta = null
         ir(Pantalla.Obra)
     }
 
@@ -269,12 +277,17 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         panelFondoAbierto = false
         moverFondoActivo = false
         calibracion = null
+        fotoAbierta = null
         formCircuito.cerrar()
     }
 
     /** El botón «atrás» del teléfono. Devuelve `false` si no hay adónde volver. */
     fun volver(): Boolean {
         when {
+            fotoAbierta != null -> {
+                fotoAbierta = null
+                aConfirmar = null
+            }
             pantalla == Pantalla.Obra && calibracion != null -> cancelarCalibracion()
             pantalla == Pantalla.Obra && panelFondoAbierto -> cerrarPanelFondo()
             pantalla == Pantalla.Obra && seleccion != null -> seleccion = null
@@ -516,6 +529,35 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Fotos de punto ----
+
+    fun siguienteNombreFoto(puntoId: Long): String? {
+        val id = obraId ?: return null
+        return try {
+            libro.siguienteNombreFotoPunto(id, puntoId)
+        } catch (e: Aviso) {
+            error(e.message.orEmpty())
+            null
+        }
+    }
+
+    fun agregarFotoPunto(puntoId: Long, archivo: String) {
+        val id = obraId ?: return
+        if (modificar(registrarHistorial = true) { l -> l.agregarFotoPunto(id, puntoId, archivo) to "Foto guardada" }) {
+            versionFondo++
+        }
+    }
+
+    fun abrirFoto(puntoId: Long, archivo: String) {
+        aConfirmar = null
+        fotoAbierta = FotoAbierta(puntoId, archivo)
+    }
+
+    fun cerrarFoto() {
+        aConfirmar = null
+        fotoAbierta = null
+    }
+
     // ---- Circuitos ----
 
     fun nuevoCircuito() {
@@ -594,7 +636,17 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             Borrable.Tipo.Fondo -> obra?.fondo?.archivo
             else -> null
         }
-        val enObra = que.tipo == Borrable.Tipo.Ambiente || que.tipo == Borrable.Tipo.Punto || que.tipo == Borrable.Tipo.Circuito
+        val fotosABorrar = when (que.tipo) {
+            Borrable.Tipo.Obra -> libro.obra(que.id)?.puntos?.flatMap { it.fotos }.orEmpty()
+            Borrable.Tipo.Punto -> obra?.punto(que.id)?.fotos.orEmpty()
+            Borrable.Tipo.FotoPunto -> listOfNotNull(que.extra.takeIf { it.isNotBlank() })
+            else -> emptyList()
+        }
+        // Si el borrado elimina archivos físicos del disco no se apila en el historial para evitar referencias rotas.
+        val borraArchivos = archivoFondoABorrar != null || fotosABorrar.isNotEmpty()
+        val enObra = !borraArchivos && (
+            que.tipo == Borrable.Tipo.Ambiente || que.tipo == Borrable.Tipo.Punto || que.tipo == Borrable.Tipo.Circuito
+            )
         val listo = modificar(registrarHistorial = enObra) { l ->
             when (que.tipo) {
                 Borrable.Tipo.Obra -> l.borrarObra(que.id)
@@ -603,16 +655,23 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 Borrable.Tipo.Circuito -> l.borrarCircuito(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.TipoPunto -> l.borrarTipo(que.id)
                 Borrable.Tipo.Fondo -> l.quitarFondo(id ?: return@modificar l to null)
-            } to if (que.tipo == Borrable.Tipo.Fondo) "Foto quitada" else "Borrado"
+                Borrable.Tipo.FotoPunto -> l.borrarFotoPunto(id ?: return@modificar l to null, que.id, que.extra)
+            } to when (que.tipo) {
+                Borrable.Tipo.Fondo -> "Foto quitada"
+                Borrable.Tipo.FotoPunto -> "Foto borrada"
+                else -> "Borrado"
+            }
         }
         if (!listo) return
-        if (archivoFondoABorrar != null) {
-            borrarArchivoFondo(getApplication(), archivoFondoABorrar)
-            versionFondo++
-        }
+        if (archivoFondoABorrar != null) borrarArchivoFondo(getApplication(), archivoFondoABorrar)
+        for (f in fotosABorrar) borrarArchivoFotoPunto(getApplication(), f)
+        if (borraArchivos) versionFondo++
         when (que.tipo) {
             Borrable.Tipo.Obra -> formObra.cerrar()
-            Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> seleccion = null
+            Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> {
+                seleccion = null
+                if (fotoAbierta?.puntoId == que.id) fotoAbierta = null
+            }
             Borrable.Tipo.Circuito -> formCircuito.cerrar()
             Borrable.Tipo.TipoPunto -> {
                 formTipo.cerrar()
@@ -621,6 +680,12 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             Borrable.Tipo.Fondo -> {
                 cerrarPanelFondo()
                 calibracion = null
+            }
+            Borrable.Tipo.FotoPunto -> {
+                if (fotoAbierta?.puntoId == que.id && fotoAbierta?.archivo == que.extra) {
+                    val restantes = obra?.punto(que.id)?.fotos.orEmpty()
+                    fotoAbierta = restantes.firstOrNull()?.let { FotoAbierta(que.id, it) }
+                }
             }
         }
     }
@@ -652,6 +717,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             panelFondoAbierto = false
             moverFondoActivo = false
             calibracion = null
+            fotoAbierta = null
             versionFondo++
             historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)

@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -55,8 +57,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,10 +81,14 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.Calibracion
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.FotoAbierta
 import io.github.neflim.electrodefra.Modo
 import io.github.neflim.electrodefra.Seleccion
 import io.github.neflim.electrodefra.cargarBitmapFondo
+import io.github.neflim.electrodefra.cargarBitmapFotoPunto
+import io.github.neflim.electrodefra.crearDestinoCamara
 import io.github.neflim.electrodefra.importarFondo
+import io.github.neflim.electrodefra.importarFotoPunto
 import io.github.neflim.electrodefra.nucleo.Ambiente
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.FondoPlano
@@ -882,10 +890,60 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
 
 @Composable
 private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
+    val c = colores
+    val contexto = LocalContext.current
+    val ambito = rememberCoroutineScope()
     val tipo = vm.libro.tipo(p.tipo)
     var nota by remember(p.id, p.nota) { mutableStateOf(p.nota) }
     val ambiente = obra.ambienteEn(p.x, p.y)
     val b = Borrable(Borrable.Tipo.Punto, p.id)
+
+    val sacarFoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { exito ->
+        val pendiente = vm.capturaCamaraPendiente
+        vm.capturaCamaraPendiente = null
+        if (pendiente == null) return@rememberLauncherForActivityResult
+        val (puntoId, archivoTemp, uriTemp) = pendiente
+        if (!exito) {
+            archivoTemp.delete()
+            return@rememberLauncherForActivityResult
+        }
+        val nombre = vm.siguienteNombreFoto(puntoId) ?: run {
+            archivoTemp.delete()
+            return@rememberLauncherForActivityResult
+        }
+        ambito.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        importarFotoPunto(contexto, uriTemp, nombre)
+                    } finally {
+                        archivoTemp.delete()
+                    }
+                }
+                vm.agregarFotoPunto(puntoId, nombre)
+            } catch (e: Aviso) {
+                vm.avisarError(e.message.orEmpty())
+            } catch (e: Exception) {
+                vm.avisarError("No se pudo guardar la foto: ${e.message}")
+            }
+        }
+    }
+
+    val elegirDeGaleria = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val nombre = vm.siguienteNombreFoto(p.id) ?: return@rememberLauncherForActivityResult
+        ambito.launch {
+            try {
+                withContext(Dispatchers.IO) { importarFotoPunto(contexto, uri, nombre) }
+                vm.agregarFotoPunto(p.id, nombre)
+            } catch (e: Aviso) {
+                vm.avisarError(e.message.orEmpty())
+            } catch (e: Exception) {
+                vm.avisarError("No se pudo guardar la foto: ${e.message}")
+            }
+        }
+    }
+
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (tipo != null) Marca(tipo.letra, color(tipo.color), 26)
@@ -907,6 +965,40 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
             "punto-circuito",
             enUnaLinea = true,
         ) { vm.cambiarPunto(p.id, circuito = it) }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Boton(
+                "Sacar foto",
+                {
+                    try {
+                        val (archivoTemp, uriTemp) = crearDestinoCamara(contexto)
+                        vm.capturaCamaraPendiente = Triple(p.id, archivoTemp, uriTemp)
+                        sacarFoto.launch(uriTemp)
+                    } catch (e: Exception) {
+                        vm.capturaCamaraPendiente = null
+                        vm.avisarError("No se pudo abrir la cámara: ${e.message}")
+                    }
+                },
+                icono = Iconos.Camara,
+            )
+            Boton(
+                "Galería",
+                { elegirDeGaleria.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                icono = Iconos.Imagen,
+            )
+        }
+
+        if (p.fotos.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (archivo in p.fotos) {
+                    MiniaturaFotoPunto(archivo, vm.versionFondo) { vm.abrirFoto(p.id, archivo) }
+                }
+            }
+        }
+
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Campo(
                 nota, { nota = it }, "Nota: heladera, aire…", "punto-nota", Modifier.weight(1f),
@@ -918,7 +1010,206 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
                 BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
             }
         }
+        if (vm.aConfirmar == b && p.fotos.isNotEmpty()) {
+            Nota("Se borra el punto con sus ${p.fotos.size} ${if (p.fotos.size == 1) "foto" else "fotos"}. No se puede deshacer.", color = c.error)
+        }
     }
+}
+
+@Composable
+private fun MiniaturaFotoPunto(archivo: String, version: Int, alTocar: () -> Unit) {
+    val contexto = LocalContext.current
+    val c = colores
+    var img by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(archivo, version) {
+        img = withContext(Dispatchers.IO) { cargarBitmapFotoPunto(contexto, archivo, maxLado = 256) }
+    }
+    val forma = RoundedCornerShape(10.dp)
+    Box(
+        Modifier
+            .size(68.dp)
+            .clip(forma)
+            .background(c.superficie)
+            .border(1.dp, c.bordeFuerte, forma)
+            .clickable(onClick = alTocar)
+            .testTag("miniatura-$archivo"),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = img
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Ver foto",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Icon(Iconos.Imagen, null, Modifier.size(22.dp), tint = c.gris)
+        }
+    }
+}
+
+/** Visor a pantalla completa con zoom (dos dedos) y borrado con doble toque de confirmación. */
+@Composable
+fun VisorFoto(vm: ElectroViewModel, obra: Obra, foto: FotoAbierta) {
+    val contexto = LocalContext.current
+    val punto = obra.punto(foto.puntoId)
+    val tipo = punto?.let { vm.libro.tipo(it.tipo) }
+    val ambiente = punto?.let { obra.ambienteEn(it.x, it.y) }
+    val fotos = punto?.fotos.orEmpty()
+    val indiceActual = fotos.indexOf(foto.archivo).coerceAtLeast(0)
+
+    var img by remember(foto.archivo, vm.versionFondo) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(foto.archivo, vm.versionFondo) {
+        img = withContext(Dispatchers.IO) { cargarBitmapFotoPunto(contexto, foto.archivo) }
+    }
+
+    var escala by remember(foto.archivo) { mutableFloatStateOf(1f) }
+    var desplazamiento by remember(foto.archivo) { mutableStateOf(Offset.Zero) }
+    var tamano by remember { mutableStateOf(IntSize.Zero) }
+    val b = Borrable(Borrable.Tipo.FotoPunto, foto.puntoId, foto.archivo)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF05080D))
+            .safeDrawingPadding()
+            .onSizeChanged { tamano = it }
+            .pointerInput(foto.archivo) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    while (true) {
+                        val evento = awaitPointerEvent()
+                        val apretados = evento.changes.count { it.pressed }
+                        if (apretados == 0) break
+                        if (apretados >= 2) {
+                            val zoom = evento.calculateZoom()
+                            val pan = evento.calculatePan()
+                            val nueva = (escala * zoom).coerceIn(1f, 5f)
+                            escala = nueva
+                            desplazamiento = if (nueva <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                limitarPan(desplazamiento + pan, tamano, nueva)
+                            }
+                            evento.changes.forEach { it.consume() }
+                        } else if (escala > 1.01f) {
+                            val cambio = evento.changes.first { it.pressed }
+                            desplazamiento = limitarPan(desplazamiento + cambio.positionChange(), tamano, escala)
+                            cambio.consume()
+                        }
+                    }
+                }
+            },
+    ) {
+        val bitmap = img
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Foto del punto",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = escala,
+                        scaleY = escala,
+                        translationX = desplazamiento.x,
+                        translationY = desplazamiento.y,
+                    ),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Nota(
+                "Esta foto no está en este celular.",
+                Modifier.align(Alignment.Center).padding(24.dp),
+                color = Color(0xFFB0BEC5),
+                centrada = true,
+            )
+        }
+
+        // Encabezado del visor.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(Color(0xB305080D))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (tipo != null) Marca(tipo.letra, color(tipo.color), 26)
+            Column(Modifier.weight(1f)) {
+                val titulo = buildString {
+                    append(tipo?.nombre ?: "Punto")
+                    if (ambiente != null) append(" · ${ambiente.nombre}")
+                }
+                Text(titulo, color = Color(0xFFF0F6FC), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = buildList {
+                    if (fotos.size > 1) add("Foto ${indiceActual + 1} de ${fotos.size}")
+                    val notaPunto = punto?.nota.orEmpty()
+                    if (notaPunto.isNotBlank()) add(notaPunto)
+                }.joinToString(" · ")
+                if (sub.isNotEmpty()) {
+                    Text(sub, color = Color(0xFF94A3B8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (escala > 1.05f) {
+                BotonIcono(Iconos.Encuadrar, "Restablecer zoom", {
+                    escala = 1f
+                    desplazamiento = Offset.Zero
+                }, color = Color(0xFFF0F6FC))
+            }
+            BotonIcono(Iconos.Cerrar, "Cerrar foto", vm::cerrarFoto, color = Color(0xFFF0F6FC))
+        }
+
+        // Barra inferior: miniaturas (si hay varias) y botón Borrar con confirmación.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(Color(0xB305080D))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (fotos.size > 1) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (archivo in fotos) {
+                        val activa = archivo == foto.archivo
+                        Box(
+                            Modifier
+                                .border(
+                                    if (activa) 2.dp else 0.dp,
+                                    if (activa) colores.acento else Color.Transparent,
+                                    RoundedCornerShape(10.dp),
+                                ),
+                        ) {
+                            MiniaturaFotoPunto(archivo, vm.versionFondo) { vm.abrirFoto(foto.puntoId, archivo) }
+                        }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (vm.aConfirmar == b) "Tocá de nuevo para borrarla." else "Con dos dedos hacés zoom.",
+                    color = if (vm.aConfirmar == b) colores.error else Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                )
+                BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+            }
+        }
+    }
+}
+
+private fun limitarPan(actual: Offset, tamano: IntSize, escala: Float): Offset {
+    val maxX = (tamano.width * (escala - 1f)) / 2f
+    val maxY = (tamano.height * (escala - 1f)) / 2f
+    return Offset(actual.x.coerceIn(-maxX, maxX), actual.y.coerceIn(-maxY, maxY))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
