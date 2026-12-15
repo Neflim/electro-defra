@@ -119,6 +119,7 @@ private class EscritorPdf(
         dibujarPlano()
         dibujarLeyenda()
         dibujarCircuitos()
+        dibujarTablero()
         dibujarResumenAmbientes()
         dibujarTotales()
         if (incluirFotos) dibujarFotosPuntos()
@@ -435,6 +436,71 @@ private class EscritorPdf(
             )
         }
         y += altoCaja + 6f
+    }
+
+    private fun dibujarTablero() {
+        val estados = obra.estados(tipos)
+        if (obra.disyuntores.isEmpty() && estados.isEmpty()) return
+
+        asegurarEspacio(48f)
+        canvas!!.drawText("TABLERO", MARGEN, y + 9f, pSeccion)
+        y += 16f
+
+        val idsDisyuntores = obra.disyuntores.map { it.id }.toSet()
+        for (d in obra.disyuntores) {
+            val tituloDisy = if (d.amperaje != null) "${d.nombre} (${d.amperaje} A)" else d.nombre
+            val termicas = estados.filter { it.circuito.disyuntor == d.id }
+            dibujarBloqueTablero(tituloDisy, termicas, esAlerta = false)
+        }
+        val sinDisy = estados.filter { it.circuito.disyuntor == null || it.circuito.disyuntor !in idsDisyuntores }
+        if (sinDisy.isNotEmpty()) {
+            val titulo = if (obra.disyuntores.isEmpty()) "Orden de térmicas" else "Sin disyuntor asignado"
+            dibujarBloqueTablero(titulo, sinDisy, esAlerta = obra.disyuntores.isNotEmpty())
+        }
+        y += 6f
+    }
+
+    private fun dibujarBloqueTablero(titulo: String, termicas: List<EstadoCircuito>, esAlerta: Boolean) {
+        val filas = termicas.size.coerceAtLeast(1)
+        val altoCabecera = 20f
+        val altoFila = 17f
+        val altoBloque = altoCabecera + filas * altoFila + 8f
+        asegurarEspacio(altoBloque + 6f)
+
+        val c = canvas!!
+        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoBloque)
+        pRelleno.color = 0xFFFAFAFA.toInt()
+        c.drawRoundRect(rect, 5f, 5f, pRelleno)
+        pTrazo.color = if (esAlerta) COLOR_AMBAR else COLOR_BORDE
+        pTrazo.strokeWidth = 0.8f
+        c.drawRoundRect(rect, 5f, 5f, pTrazo)
+
+        val pCab = paintTexto(9.5f, if (esAlerta) COLOR_AMBAR else COLOR_TEXTO, negrita = true)
+        c.drawText(truncar(titulo, pCab, ANCHO_UTIL - 20f), rect.left + 10f, rect.top + 14f, pCab)
+
+        var fy = rect.top + altoCabecera + 4f
+        if (termicas.isEmpty()) {
+            c.drawText("Sin térmicas asignadas", rect.left + 14f, fy + 10f, pChico)
+        } else {
+            termicas.forEachIndexed { idx, e ->
+                val circ = e.circuito
+                pRelleno.color = color(circ.color).toArgb()
+                c.drawCircle(rect.left + 16f, fy + 7f, 3.5f, pRelleno)
+                val amp = circ.amperaje?.let { "[${it} A] " } ?: ""
+                val tipo = circ.tipo?.let { " · ${it.etiqueta}" } ?: ""
+                val textoIzq = "${idx + 1}. $amp${circ.nombre}$tipo"
+                c.drawText(truncar(textoIzq, pCuerpo, ANCHO_UTIL - 120f), rect.left + 25f, fy + 10f, pCuerpo)
+                val colorConteo = when {
+                    e.pasado -> COLOR_ROJO
+                    e.lleno -> COLOR_AMBAR
+                    else -> COLOR_VERDE
+                }
+                val pDer = paintTexto(8.5f, colorConteo, negrita = true).apply { textAlign = Paint.Align.RIGHT }
+                c.drawText("${e.bocas}/${circ.limite} bocas", rect.right - 10f, fy + 10f, pDer)
+                fy += altoFila
+            }
+        }
+        y += altoBloque + 6f
     }
 
     private fun dibujarResumenAmbientes() {

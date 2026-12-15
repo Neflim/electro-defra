@@ -64,6 +64,17 @@ private fun Obra.aJson(): JSONObject = JSONObject()
         ),
     )
     .put(
+        "disyuntores",
+        JSONArray(
+            disyuntores.map { d ->
+                JSONObject()
+                    .put("id", d.id)
+                    .put("nombre", d.nombre)
+                    .put("amperaje", d.amperaje ?: JSONObject.NULL)
+            },
+        ),
+    )
+    .put(
         "circuitos",
         JSONArray(
             circuitos.map { c ->
@@ -74,6 +85,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("limite", c.limite)
                     .put("tipo", c.tipo?.codigo ?: JSONObject.NULL)
                     .put("amperaje", c.amperaje ?: JSONObject.NULL)
+                    .put("disyuntor", c.disyuntor ?: JSONObject.NULL)
             },
         ),
     )
@@ -129,8 +141,11 @@ fun libroDesdeJson(texto: String): Libro {
                     a.longONull("circuito"),
                 )
             },
+            disyuntores = o.optJSONArray("disyuntores")?.lista { d ->
+                Disyuntor(d.getLong("id"), d.getString("nombre"), d.intONull("amperaje"))
+            }.orEmpty(),
             circuitos = o.getJSONArray("circuitos").lista { c ->
-                // En versiones 1..4 no existían tipo ni amperaje: quedan en `null` («Sin tipo»).
+                // En versiones 1..4 no existían tipo, amperaje ni disyuntor: quedan en `null`.
                 val codigoTipo = if (c.isNull("tipo") || !c.has("tipo")) null else c.optString("tipo", "")
                 Circuito(
                     c.getLong("id"),
@@ -139,6 +154,7 @@ fun libroDesdeJson(texto: String): Libro {
                     c.getInt("limite"),
                     TipoCircuito.desdeCodigo(codigoTipo),
                     c.intONull("amperaje"),
+                    c.longONull("disyuntor"),
                 )
             },
             puntos = o.getJSONArray("puntos").lista { p ->
@@ -175,7 +191,7 @@ fun libroDesdeJson(texto: String): Libro {
     // Por si el archivo se armó a mano: que ningún id nuevo choque con uno existente.
     val mayor = (
         tipos.map { it.id } + obras.flatMap { o ->
-            listOf(o.id) + o.ambientes.map { it.id } + o.circuitos.map { it.id } + o.puntos.map { it.id }
+            listOf(o.id) + o.ambientes.map { it.id } + o.disyuntores.map { it.id } + o.circuitos.map { it.id } + o.puntos.map { it.id }
         }
         ).maxOrNull() ?: 0
     return Libro(version = VERSION_ACTUAL, ultimoId = maxOf(raiz.getLong("ultimoId"), mayor), tipos = tipos, obras = obras)

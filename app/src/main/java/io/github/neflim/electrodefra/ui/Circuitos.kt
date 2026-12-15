@@ -49,14 +49,14 @@ fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
         }
         items(estados, key = { it.circuito.id }) { e ->
             if (vm.formCircuito.editando == e.circuito.id) {
-                FormularioCircuito(vm)
+                FormularioCircuito(vm, obra)
             } else {
-                TarjetaCircuito(vm, e)
+                TarjetaCircuito(vm, obra, e)
             }
         }
         item {
             if (vm.formCircuito.abierto && vm.formCircuito.editando == null) {
-                FormularioCircuito(vm)
+                FormularioCircuito(vm, obra)
             } else if (!vm.formCircuito.abierto) {
                 BotonPrincipal("Nuevo circuito", vm::nuevoCircuito, Modifier.fillMaxWidth(), icono = Iconos.Mas)
             }
@@ -65,7 +65,7 @@ fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
 }
 
 @Composable
-private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
+private fun TarjetaCircuito(vm: ElectroViewModel, obra: Obra, e: EstadoCircuito) {
     val col = colores
     val c = e.circuito
     val colorConteo = colorDeConteo(e.bocas, c.limite)
@@ -77,9 +77,11 @@ private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Titulo(c.nombre)
+                val disyuntorNombre = obra.disyuntor(c.disyuntor)?.nombre
                 val ficha = buildList {
                     c.tipo?.let { add(it.etiqueta) }
                     c.amperaje?.let { add("Térmica $it A") }
+                    disyuntorNombre?.let { add(it) }
                 }.joinToString(" · ")
                 if (ficha.isNotEmpty()) Nota(ficha)
             }
@@ -104,7 +106,7 @@ private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
 }
 
 @Composable
-private fun FormularioCircuito(vm: ElectroViewModel) {
+internal fun FormularioCircuito(vm: ElectroViewModel, obra: Obra) {
     val f = vm.formCircuito
     val editando = f.editando
     Tarjeta {
@@ -141,6 +143,19 @@ private fun FormularioCircuito(vm: ElectroViewModel) {
                     numerico = true,
                     alTerminar = vm::guardarCircuito,
                 )
+            }
+        }
+        if (obra.disyuntores.isNotEmpty()) {
+            ConEtiqueta("Disyuntor en el tablero") {
+                Opciones(
+                    listOf(Opcion<Long?>(null, "Sin asignar")) +
+                        obra.disyuntores.map { d ->
+                            val etiqueta = if (d.amperaje != null) "${d.nombre} (${d.amperaje} A)" else d.nombre
+                            Opcion<Long?>(d.id, etiqueta)
+                        },
+                    f.disyuntor,
+                    "circuito-disyuntor",
+                ) { f.disyuntor = it }
             }
         }
         ConEtiqueta("Color en el plano") { ElegirColor(f.color) { f.color = it } }

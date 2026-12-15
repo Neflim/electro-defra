@@ -32,7 +32,7 @@ import kotlin.math.max
 
 enum class Pantalla { Obras, Obra, Ajustes }
 
-enum class Pestana { Plano, Circuitos, Resumen }
+enum class Pestana { Plano, Circuitos, Tablero, Resumen }
 
 /** Qué hace un toque en el plano: elegir lo que hay, o poner un punto de ese tipo. */
 sealed interface Modo {
@@ -48,7 +48,7 @@ sealed interface Seleccion {
 
 /** Lo que se puede borrar. Borrar pide un segundo toque de confirmación. */
 data class Borrable(val tipo: Tipo, val id: Long, val extra: String = "") {
-    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto, Fondo, FotoPunto }
+    enum class Tipo { Obra, Ambiente, Punto, Circuito, Disyuntor, TipoPunto, Fondo, FotoPunto }
 }
 
 /** Foto de un punto abierta a pantalla completa en el visor con zoom. */
@@ -85,6 +85,20 @@ class FormObra {
     }
 }
 
+class FormDisyuntor {
+    var abierto by mutableStateOf(false)
+    var editando by mutableStateOf<Long?>(null)
+    var nombre by mutableStateOf("")
+    var amperaje by mutableStateOf("40")
+
+    fun cerrar() {
+        abierto = false
+        editando = null
+        nombre = ""
+        amperaje = "40"
+    }
+}
+
 class FormCircuito {
     var abierto by mutableStateOf(false)
     var editando by mutableStateOf<Long?>(null)
@@ -93,6 +107,7 @@ class FormCircuito {
     var limite by mutableStateOf(LIMITE_INICIAL.toString())
     var tipo by mutableStateOf<TipoCircuito?>(null)
     var amperaje by mutableStateOf("")
+    var disyuntor by mutableStateOf<Long?>(null)
 
     /** Al elegir un tipo en un circuito nuevo sugiere límite y térmica; si se edita, solo completa si estaba vacío. */
     fun elegirTipo(nuevo: TipoCircuito?) {
@@ -113,6 +128,7 @@ class FormCircuito {
         limite = LIMITE_INICIAL.toString()
         tipo = null
         amperaje = ""
+        disyuntor = null
     }
 }
 
@@ -171,6 +187,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     /** Punto pendiente de centrar al saltar al plano desde Resumen. */
     var puntoACentrar by mutableStateOf<Long?>(null)
         private set
+    /** Circuito resaltado en el plano al tocar una térmica del Tablero. */
+    var circuitoResaltado by mutableStateOf<Long?>(null)
+        private set
+    var circuitoAEncuadrar by mutableStateOf<Long?>(null)
+        private set
 
     /** Controles locales de la foto de fondo en el plano. */
     var panelFondoAbierto by mutableStateOf(false)
@@ -191,6 +212,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     val puedeDeshacer: Boolean get() = historial.puedeDeshacer
 
     val formObra = FormObra()
+    val formDisyuntor = FormDisyuntor()
     val formCircuito = FormCircuito()
     val formTipo = FormTipo()
 
@@ -272,6 +294,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         mensaje = null
         aConfirmar = null
         formObra.cerrar()
+        formDisyuntor.cerrar()
         formCircuito.cerrar()
         formTipo.cerrar()
     }
@@ -291,6 +314,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         calibracion = null
         fotoAbierta = null
         puntoACentrar = null
+        circuitoResaltado = null
+        circuitoAEncuadrar = null
         ir(Pantalla.Obra)
     }
 
@@ -301,6 +326,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         modo = Modo.Elegir
         seleccion = Seleccion.DePunto(puntoId)
         puntoACentrar = puntoId
+        circuitoResaltado = null
+        circuitoAEncuadrar = null
         panelFondoAbierto = false
         moverFondoActivo = false
         calibracion = null
@@ -312,6 +339,39 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         puntoACentrar = null
     }
 
+    /** Salta al plano resaltando los ambientes y puntos de [circuitoId]. */
+    fun verCircuitoEnPlano(circuitoId: Long) {
+        val o = obra ?: return
+        val c = o.circuito(circuitoId) ?: return
+        val hayEnPlano = o.ambientes.any { o.circuitoDeAmbiente(it) == circuitoId } ||
+            o.puntos.any { o.circuitoDe(it) == circuitoId }
+        pestana = Pestana.Plano
+        modo = Modo.Elegir
+        seleccion = null
+        puntoACentrar = null
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        calibracion = null
+        fotoAbierta = null
+        formDisyuntor.cerrar()
+        formCircuito.cerrar()
+        aConfirmar = null
+        circuitoResaltado = circuitoId
+        circuitoAEncuadrar = if (hayEnPlano) circuitoId else null
+        if (!hayEnPlano) {
+            mensaje = Mensaje("${c.nombre} todavía no tiene ambientes ni puntos en el plano", false)
+        }
+    }
+
+    fun quitarResaltado() {
+        circuitoResaltado = null
+        circuitoAEncuadrar = null
+    }
+
+    fun circuitoEncuadrado() {
+        circuitoAEncuadrar = null
+    }
+
     fun irA(p: Pestana) {
         pestana = p
         aConfirmar = null
@@ -319,7 +379,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         moverFondoActivo = false
         calibracion = null
         fotoAbierta = null
+        formDisyuntor.cerrar()
         formCircuito.cerrar()
+        if (p != Pestana.Plano) quitarResaltado()
     }
 
     /** El botón «atrás» del teléfono. Devuelve `false` si no hay adónde volver. */
@@ -331,6 +393,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             }
             pantalla == Pantalla.Obra && calibracion != null -> cancelarCalibracion()
             pantalla == Pantalla.Obra && panelFondoAbierto -> cerrarPanelFondo()
+            pantalla == Pantalla.Obra && circuitoResaltado != null -> quitarResaltado()
             pantalla == Pantalla.Obra && seleccion != null -> seleccion = null
             pantalla == Pantalla.Obra && modo != Modo.Elegir -> modo = Modo.Elegir
             pantalla == Pantalla.Obra && pestana != Pestana.Plano -> irA(Pestana.Plano)
@@ -384,6 +447,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     fun elegirModo(m: Modo) {
         modo = if (modo == m) Modo.Elegir else m
         seleccion = null
+        quitarResaltado()
         cerrarPanelFondo()
         calibracion = null
         aConfirmar = null
@@ -391,7 +455,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun elegir(s: Seleccion?) {
         seleccion = s
-        if (s != null) cerrarPanelFondo()
+        if (s != null) {
+            quitarResaltado()
+            cerrarPanelFondo()
+        }
         aConfirmar = null
     }
 
@@ -599,10 +666,52 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         fotoAbierta = null
     }
 
+    // ---- Disyuntores y tablero ----
+
+    fun nuevoDisyuntor() {
+        val o = obra ?: return
+        formCircuito.cerrar()
+        formDisyuntor.cerrar()
+        formDisyuntor.abierto = true
+        formDisyuntor.nombre = "Disyuntor ${o.disyuntores.size + 1}"
+        aConfirmar = null
+    }
+
+    fun editarDisyuntor(id: Long) {
+        val d = obra?.disyuntor(id) ?: return
+        formCircuito.cerrar()
+        formDisyuntor.abierto = true
+        formDisyuntor.editando = id
+        formDisyuntor.nombre = d.nombre
+        formDisyuntor.amperaje = d.amperaje?.toString().orEmpty()
+        aConfirmar = null
+    }
+
+    fun guardarDisyuntor() {
+        val id = obraId ?: return
+        val f = formDisyuntor
+        val editando = f.editando
+        val listo = modificar(registrarHistorial = true) { l ->
+            val amperaje = leerAmperaje(f.amperaje, "disyuntor")
+            if (editando == null) {
+                l.agregarDisyuntor(id, f.nombre, amperaje) to "Disyuntor agregado: ${f.nombre.trim()}"
+            } else {
+                l.cambiarDisyuntor(id, editando, f.nombre, amperaje) to "Disyuntor guardado"
+            }
+        }
+        if (listo) f.cerrar()
+    }
+
+    fun reordenarCircuitos(idsEnOrden: List<Long>) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l -> l.reordenarCircuitos(id, idsEnOrden) to null }
+    }
+
     // ---- Circuitos ----
 
     fun nuevoCircuito() {
         val o = obra ?: return
+        formDisyuntor.cerrar()
         formCircuito.cerrar()
         formCircuito.abierto = true
         formCircuito.nombre = "Circuito ${o.circuitos.size + 1}"
@@ -612,6 +721,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun editarCircuito(id: Long) {
         val c = obra?.circuito(id) ?: return
+        formDisyuntor.cerrar()
         formCircuito.abierto = true
         formCircuito.editando = id
         formCircuito.nombre = c.nombre
@@ -619,6 +729,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formCircuito.limite = c.limite.toString()
         formCircuito.tipo = c.tipo
         formCircuito.amperaje = c.amperaje?.toString().orEmpty()
+        formCircuito.disyuntor = c.disyuntor
         aConfirmar = null
     }
 
@@ -630,9 +741,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             val limite = leerLimite(f.limite)
             val amperaje = leerAmperaje(f.amperaje, "térmica")
             if (editando == null) {
-                l.agregarCircuito(id, f.nombre, f.color, limite, f.tipo, amperaje) to "Circuito agregado: ${f.nombre.trim()}"
+                l.agregarCircuito(id, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor) to "Circuito agregado: ${f.nombre.trim()}"
             } else {
-                l.cambiarCircuito(id, editando, f.nombre, f.color, limite, f.tipo, amperaje) to "Circuito guardado"
+                l.cambiarCircuito(id, editando, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor) to "Circuito guardado"
             }
         }
         if (listo) f.cerrar()
@@ -689,7 +800,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         // Si el borrado elimina archivos físicos del disco no se apila en el historial para evitar referencias rotas.
         val borraArchivos = archivoFondoABorrar != null || fotosABorrar.isNotEmpty()
         val enObra = !borraArchivos && (
-            que.tipo == Borrable.Tipo.Ambiente || que.tipo == Borrable.Tipo.Punto || que.tipo == Borrable.Tipo.Circuito
+            que.tipo == Borrable.Tipo.Ambiente ||
+                que.tipo == Borrable.Tipo.Punto ||
+                que.tipo == Borrable.Tipo.Circuito ||
+                que.tipo == Borrable.Tipo.Disyuntor
             )
         val listo = modificar(registrarHistorial = enObra) { l ->
             when (que.tipo) {
@@ -697,6 +811,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 Borrable.Tipo.Ambiente -> l.borrarAmbiente(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.Punto -> l.borrarPunto(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.Circuito -> l.borrarCircuito(id ?: return@modificar l to null, que.id)
+                Borrable.Tipo.Disyuntor -> l.borrarDisyuntor(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.TipoPunto -> l.borrarTipo(que.id)
                 Borrable.Tipo.Fondo -> l.quitarFondo(id ?: return@modificar l to null)
                 Borrable.Tipo.FotoPunto -> l.borrarFotoPunto(id ?: return@modificar l to null, que.id, que.extra)
@@ -716,7 +831,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 seleccion = null
                 if (fotoAbierta?.puntoId == que.id) fotoAbierta = null
             }
-            Borrable.Tipo.Circuito -> formCircuito.cerrar()
+            Borrable.Tipo.Circuito -> {
+                formCircuito.cerrar()
+                if (circuitoResaltado == que.id) quitarResaltado()
+            }
+            Borrable.Tipo.Disyuntor -> formDisyuntor.cerrar()
             Borrable.Tipo.TipoPunto -> {
                 formTipo.cerrar()
                 if ((modo as? Modo.Poner)?.tipo == que.id) modo = Modo.Elegir
@@ -770,6 +889,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             calibracion = null
             fotoAbierta = null
             puntoACentrar = null
+            circuitoResaltado = null
+            circuitoAEncuadrar = null
             versionFondo++
             historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)

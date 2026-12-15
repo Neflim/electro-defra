@@ -35,13 +35,17 @@
    fotos (por ejemplo, la caja antes de taparla), verlas a pantalla completa con zoom y borrarlas.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
-   que sugiere límite de bocas y amperaje de la térmica (todo editable).
-6. **Resumen:** lo que hay en cada ambiente, en toda la obra y una lista buscable de los puntos con
+   que sugiere límite de bocas y amperaje de la térmica (todo editable), y asignarlo a un disyuntor.
+6. **Tablero:** agregás los disyuntores con su amperaje y ves debajo sus térmicas en orden. Arrastrá
+   desde los puntos de la derecha para reordenarlas, tocá el lápiz para cambiar amperaje o
+   disyuntor, o tocá una térmica para resaltar sus ambientes en el plano. El tablero también sale en
+   el PDF.
+7. **Resumen:** lo que hay en cada ambiente, en toda la obra y una lista buscable de los puntos con
    nota o foto (al tocar uno saltás directo al plano con ese punto elegido y centrado). **Exportar
-   plano en PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el resumen por
-   ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en texto** lo
-   manda como texto por WhatsApp o donde quieras.
-7. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
+   plano en PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el tablero, el
+   resumen por ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en
+   texto** lo manda como texto por WhatsApp o donde quieras.
+8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto y hacés copias de seguridad.
 
 ### Cómo cuenta

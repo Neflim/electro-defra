@@ -86,6 +86,7 @@ fun App(vm: ElectroViewModel) {
                             when (vm.pestana) {
                                 Pestana.Plano -> PantallaPlano(vm, obra)
                                 Pestana.Circuitos -> PantallaCircuitos(vm, obra)
+                                Pestana.Tablero -> PantallaTablero(vm, obra)
                                 Pestana.Resumen -> PantallaResumen(vm, obra)
                             }
                         }
@@ -195,6 +196,7 @@ private fun Barra(vm: ElectroViewModel, alerta: Boolean) {
             val items: List<Triple<Pestana, ImageVector, String>> = listOf(
                 Triple(Pestana.Plano, Iconos.Plano, "Plano"),
                 Triple(Pestana.Circuitos, Iconos.Rayo, "Circuitos"),
+                Triple(Pestana.Tablero, Iconos.Tablero, "Tablero"),
                 Triple(Pestana.Resumen, Iconos.Lista, "Resumen"),
             )
             for ((destino, icono, nombre) in items) {

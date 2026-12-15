@@ -176,6 +176,32 @@ class Vista {
         )
     }
 
+    /** Encuadra los ambientes y puntos pertenecientes a [circuitoId]. */
+    fun encuadrarCircuito(obra: Obra, circuitoId: Long, tamano: IntSize, densidad: Float) {
+        val margen = 36f * densidad
+        val abajo = 160f * densidad
+        val ancho = tamano.width - 2 * margen
+        val alto = tamano.height - margen - abajo
+        val ambs = obra.ambientes.filter { obra.circuitoDeAmbiente(it) == circuitoId }
+        val pts = obra.puntos.filter { obra.circuitoDe(it) == circuitoId }
+        val xs = ambs.flatMap { listOf(it.x, it.x + it.ancho) } + pts.map { it.x }
+        val ys = ambs.flatMap { listOf(it.y, it.y + it.alto) } + pts.map { it.y }
+        if (xs.isEmpty() || ancho <= 0 || alto <= 0) return
+        val minX = xs.min()
+        val maxX = xs.max()
+        val minY = ys.min()
+        val maxY = ys.max()
+        val bw = max(maxX - minX, 1.5)
+        val bh = max(maxY - minY, 1.5)
+        escala = min(ancho / bw, alto / bh).toFloat().coerceIn(ESCALA_MIN * densidad, ESCALA_MAX * densidad)
+        val sobraX = ancho - (bw * escala).toFloat()
+        val sobraY = alto - (bh * escala).toFloat()
+        desplazamiento = Offset(
+            margen + sobraX / 2 - (minX * escala).toFloat(),
+            margen + max(0f, sobraY / 2) - (minY * escala).toFloat(),
+        )
+    }
+
     companion object {
         /** En dp por metro. */
         const val ESCALA_MIN = 6f
@@ -265,7 +291,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val moverFondoActual by rememberUpdatedState(vm.panelFondoAbierto && vm.moverFondoActivo)
 
     LaunchedEffect(tamano, obra.id) {
-        if (tamano != IntSize.Zero && vista.escala == 0f && vm.puntoACentrar == null) {
+        if (tamano != IntSize.Zero && vista.escala == 0f && vm.puntoACentrar == null && vm.circuitoAEncuadrar == null) {
             val px = bitmapFondo?.let { IntSize(it.width, it.height) }
             vista.encuadrar(obra, tamano, densidad, px)
         }
@@ -276,6 +302,13 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         if (tamano == IntSize.Zero) return@LaunchedEffect
         obra.punto(id)?.let { vista.centrarEn(it.x, it.y, tamano, densidad) }
         vm.puntoCentrado()
+    }
+
+    LaunchedEffect(tamano, vm.circuitoAEncuadrar, obra.id) {
+        val id = vm.circuitoAEncuadrar ?: return@LaunchedEffect
+        if (tamano == IntSize.Zero) return@LaunchedEffect
+        vista.encuadrarCircuito(obra, id, tamano, densidad)
+        vm.circuitoEncuadrado()
     }
 
     val estados = obra.estados(vm.libro.tipos)
@@ -379,6 +412,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             return
         }
         if (moverFondoActual) return
+        if (vm.circuitoResaltado != null) vm.quitarResaltado()
         val p = puntoEn(pos)
         when {
             p != null -> vm.elegir(Seleccion.DePunto(p.id))
@@ -444,7 +478,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             drawRect(c.planoFondo)
             dibujarFondoPlano(vista, obra.fondo, bitmapFondo, vm.fondoVisible, vm.opacidadFondo, arrastre)
             dibujarGrilla(vista, c)
-            dibujarPlano(vista, obra, vm, arrastre, pasados, medidor, c)
+            dibujarPlano(vista, obra, vm, arrastre, pasados, vm.circuitoResaltado, medidor, c)
             dibujarCalibracion(vista, vm.calibracion, medidor, c)
         }
 
@@ -502,9 +536,30 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val cal = vm.calibracion
+            val resaltado = vm.circuitoResaltado?.let { obra.circuito(it) }
             when {
                 cal != null -> PanelCalibracion(vm, cal)
                 vm.panelFondoAbierto && obra.fondo != null -> PanelFondo(vm, obra, bitmapFondo != null, abrirSelectorFoto)
+                resaltado != null -> Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.flotante)
+                        .border(1.dp, color(resaltado.color), RoundedCornerShape(12.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Punto(color(resaltado.color), 10)
+                    Text(
+                        "Resaltando: ${resaltado.nombre}",
+                        Modifier.weight(1f),
+                        color = c.texto,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    BotonIcono(Iconos.Cerrar, "Quitar resaltado", vm::quitarResaltado)
+                }
                 else -> when (val s = vm.seleccion) {
                     is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
                     is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
@@ -606,6 +661,7 @@ private fun DrawScope.dibujarPlano(
     vm: ElectroViewModel,
     arrastre: Arrastre?,
     pasados: Set<Long>,
+    circuitoResaltado: Long?,
     medidor: TextMeasurer,
     c: Colores,
 ) {
@@ -627,28 +683,49 @@ private fun DrawScope.dibujarPlano(
     for (original in obra.ambientes.sortedByDescending { it.superficie }) {
         val a = actual(original)
         val elegido = seleccion == Seleccion.DeAmbiente(a.id)
-        val circuito = obra.circuito(obra.circuitoDeAmbiente(original))
+        val idCircuitoAmb = obra.circuitoDeAmbiente(original)
+        val circuito = obra.circuito(idCircuitoAmb)
         val tinte = circuito?.let { colorDeTrazo(it.color, c.esOscuro) }
+        val resaltado = circuitoResaltado != null && idCircuitoAmb == circuitoResaltado
+        val atenuado = circuitoResaltado != null && !resaltado
         val arriba = vista.aPantalla(a.x, a.y)
         val abajo = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
         val tam = Size(abajo.x - arriba.x, abajo.y - arriba.y)
-        drawRect(tinte?.copy(alpha = if (c.esOscuro) 0.14f else 0.11f) ?: c.ambienteVacio, arriba, tam)
+        val relleno = when {
+            resaltado && tinte != null -> tinte.copy(alpha = if (c.esOscuro) 0.30f else 0.25f)
+            atenuado -> (tinte?.copy(alpha = 0.04f) ?: c.ambienteVacio.copy(alpha = 0.5f))
+            tinte != null -> tinte.copy(alpha = if (c.esOscuro) 0.14f else 0.11f)
+            else -> c.ambienteVacio
+        }
+        drawRect(relleno, arriba, tam)
         drawRect(
             when {
                 elegido -> c.acento
+                resaltado && tinte != null -> tinte
+                atenuado -> (tinte ?: c.ambienteBorde).copy(alpha = 0.25f)
                 tinte != null -> tinte.copy(alpha = 0.88f)
                 else -> c.ambienteBorde
             },
             arriba,
             tam,
-            style = Stroke(if (elegido) 2.5f * density else 1.7f * density),
+            style = Stroke(
+                when {
+                    resaltado -> 3.2f * density
+                    elegido -> 2.5f * density
+                    else -> 1.7f * density
+                },
+            ),
         )
         // Nombre y medidas en la esquina de arriba.
         val anchoTexto = (tam.width - 10 * density).toInt()
         if (anchoTexto > 16 * density && tam.height > 18 * density) {
             val nombre = medidor.measure(
                 a.nombre,
-                TextStyle(color = c.texto, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                TextStyle(
+                    color = if (atenuado) c.texto.copy(alpha = 0.35f) else c.texto,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
                 constraints = Constraints(maxWidth = anchoTexto),
@@ -657,7 +734,7 @@ private fun DrawScope.dibujarPlano(
             if (tam.height > 36 * density) {
                 val medidas = medidor.measure(
                     "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}",
-                    TextStyle(color = c.gris, fontSize = 10.sp),
+                    TextStyle(color = if (atenuado) c.gris.copy(alpha = 0.35f) else c.gris, fontSize = 10.sp),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                     constraints = Constraints(maxWidth = anchoTexto),
@@ -708,22 +785,27 @@ private fun DrawScope.dibujarPlano(
         val centro = vista.aPantalla(p.x, p.y)
         val elegido = seleccion == Seleccion.DePunto(p.id)
         val circuito = obra.circuitoDe(original)
+        val puntoAtenuado = circuitoResaltado != null && circuito != circuitoResaltado
+        val alfa = if (puntoAtenuado) 0.28f else 1f
         if (elegido) drawCircle(c.acento, radio + 4 * density, centro)
-        if (circuito != null && circuito in pasados && tipo.cuenta) {
-            drawCircle(c.error, radio + 3 * density, centro, style = Stroke(2 * density))
+        if (circuitoResaltado != null && circuito == circuitoResaltado) {
+            drawCircle(c.acento, radio + 3 * density, centro, style = Stroke(2 * density))
         }
-        drawCircle(c.marcaBorde, radio + 1.2f * density, centro)
-        drawCircle(color(tipo.color), radio, centro)
+        if (circuito != null && circuito in pasados && tipo.cuenta) {
+            drawCircle(c.error.copy(alpha = alfa), radio + 3 * density, centro, style = Stroke(2 * density))
+        }
+        drawCircle(c.marcaBorde.copy(alpha = alfa), radio + 1.2f * density, centro)
+        drawCircle(color(tipo.color).copy(alpha = alfa), radio, centro)
         val letra = medidor.measure(
             tipo.letra,
-            TextStyle(color = Negro, fontSize = if (tipo.letra.length > 1) 9.sp else 11.sp, fontWeight = FontWeight.Bold),
+            TextStyle(color = Negro.copy(alpha = alfa), fontSize = if (tipo.letra.length > 1) 9.sp else 11.sp, fontWeight = FontWeight.Bold),
         )
         drawText(letra, topLeft = centro - Offset(letra.size.width / 2f, letra.size.height / 2f))
         // Puntito si se le eligió el circuito a mano (no el del ambiente).
         if (!obra.heredaCircuito(original)) {
             val posMarca = centro + Offset(radio * 0.75f, -radio * 0.75f)
-            drawCircle(c.planoFondo, 3.6f * density, posMarca)
-            drawCircle(c.marcaManual, 2.3f * density, posMarca)
+            drawCircle(c.planoFondo.copy(alpha = alfa), 3.6f * density, posMarca)
+            drawCircle(c.marcaManual.copy(alpha = alfa), 2.3f * density, posMarca)
         }
     }
 }

@@ -899,4 +899,41 @@ class ObraTest {
         val (l, obra, _) = conObra()
         l.agregarCircuito(obra, "C2", 0, 15, TipoCircuito.Tomas, 250)
     }
+
+    @Test
+    fun disyuntoresReordenDeTermicasYJson() {
+        var (l, obra, c1) = conObra()
+        // Obra nueva arranca sin disyuntores automáticos.
+        assertTrue(l.obra(obra)!!.disyuntores.isEmpty())
+
+        l = l.agregarDisyuntor(obra, "Disyuntor 1", 40)
+        val d1 = l.ultimoId
+        l = l.agregarDisyuntor(obra, "Disyuntor 2", 25)
+        val d2 = l.ultimoId
+
+        l = l.cambiarCircuito(obra, c1, "Luces", 0, 15, TipoCircuito.Luces, 10, d1)
+        l = l.agregarCircuito(obra, "Tomas", 2, 15, TipoCircuito.Tomas, 16, d1)
+        val c2 = l.ultimoId
+        l = l.agregarCircuito(obra, "Aire", 4, 1, TipoCircuito.Especial, 25, d2)
+        val c3 = l.ultimoId
+
+        // Reordenar solo las térmicas de d1 deja a c3 (de d2) en su lugar.
+        l = l.reordenarCircuitos(obra, listOf(c2, c1))
+        assertEquals(listOf(c2, c1, c3), l.obra(obra)!!.circuitos.map { it.id })
+
+        // Ida y vuelta por JSON conserva disyuntores, asignaciones y orden.
+        val vuelta = libroDesdeJson(l.aJson())
+        val o = vuelta.obra(obra)!!
+        assertEquals(2, o.disyuntores.size)
+        assertEquals(40, o.disyuntor(d1)!!.amperaje)
+        assertEquals(listOf(c2, c1, c3), o.circuitos.map { it.id })
+        assertEquals(d1, o.circuito(c2)!!.disyuntor)
+        assertEquals(d2, o.circuito(c3)!!.disyuntor)
+
+        // Borrar un disyuntor deja sus térmicas sin disyuntor asignado.
+        l = l.borrarDisyuntor(obra, d1)
+        assertNull(l.obra(obra)!!.circuito(c1)!!.disyuntor)
+        assertNull(l.obra(obra)!!.circuito(c2)!!.disyuntor)
+        assertEquals(d2, l.obra(obra)!!.circuito(c3)!!.disyuntor)
+    }
 }

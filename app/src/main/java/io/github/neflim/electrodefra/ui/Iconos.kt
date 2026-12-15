@@ -101,6 +101,20 @@ object Iconos {
         "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z",
         "M12 10a3 3 0 1 0 0 6a3 3 0 1 0 0-6z",
     )
+    /** Tablero eléctrico: caja con módulos DIN (Lucide layout-dashboard / tablero). */
+    val Tablero = icono(
+        "tablero",
+        "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        "M2 10h20",
+        "M8 10v11",
+        "M14 10v11",
+    )
+    /** Tirador de arrastre vertical para reordenar térmicas (Lucide grip-vertical). */
+    val Arrastrar = icono(
+        "arrastrar",
+        "M9 5h.01", "M9 12h.01", "M9 19h.01",
+        "M15 5h.01", "M15 12h.01", "M15 19h.01",
+    )
     val Casa = icono(
         "casa",
         "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",

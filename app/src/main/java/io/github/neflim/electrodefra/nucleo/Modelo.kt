@@ -85,6 +85,14 @@ enum class TipoCircuito(
     }
 }
 
+/** Un disyuntor (interruptor diferencial) del tablero que agrupa térmicas. */
+data class Disyuntor(
+    val id: Long,
+    val nombre: String,
+    /** Amperaje nominal en amperes (ej. 40 A), o `null` si no se cargó. */
+    val amperaje: Int? = null,
+)
+
 /** Un circuito del tablero, con su térmica, y cuántas bocas admite. */
 data class Circuito(
     val id: Long,
@@ -95,6 +103,8 @@ data class Circuito(
     val tipo: TipoCircuito? = null,
     /** Amperaje de la térmica en amperes (ej. 10, 16, 20), o `null` si no se cargó. */
     val amperaje: Int? = null,
+    /** Id del [Disyuntor] del que cuelga en el tablero, o `null` si todavía no se asignó. */
+    val disyuntor: Long? = null,
 )
 
 /** Una boca, una térmica, una llave… puesta en el plano. */
@@ -189,12 +199,14 @@ data class Obra(
     val cliente: String = "",
     val telefono: String = "",
     val ambientes: List<Ambiente> = emptyList(),
+    val disyuntores: List<Disyuntor> = emptyList(),
     val circuitos: List<Circuito> = emptyList(),
     val puntos: List<Punto> = emptyList(),
     /** Foto del plano en papel para calcar (el archivo queda solo en este celular). */
     val fondo: FondoPlano? = null,
 ) {
     fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
+    fun disyuntor(id: Long?): Disyuntor? = disyuntores.firstOrNull { it.id == id }
     fun circuito(id: Long?): Circuito? = circuitos.firstOrNull { it.id == id }
     fun punto(id: Long): Punto? = puntos.firstOrNull { it.id == id }
 
@@ -496,6 +508,42 @@ data class Libro(
         o.copy(ambientes = o.ambientes.map { if (it.id == id) cambio(it) else it })
     }
 
+    // ---- Disyuntores ----
+
+    fun agregarDisyuntor(obraId: Long, nombre: String, amperaje: Int? = null): Libro {
+        val id = ultimoId + 1
+        return conObra(obraId) { o ->
+            validarDisyuntor(o, null, nombre, amperaje)
+            o.copy(disyuntores = o.disyuntores + Disyuntor(id, nombre.trim(), amperaje))
+        }.copy(ultimoId = id)
+    }
+
+    fun cambiarDisyuntor(obraId: Long, id: Long, nombre: String, amperaje: Int? = null): Libro = conObra(obraId) { o ->
+        if (o.disyuntor(id) == null) throw Aviso("Ese disyuntor ya no existe")
+        validarDisyuntor(o, id, nombre, amperaje)
+        o.copy(
+            disyuntores = o.disyuntores.map {
+                if (it.id == id) it.copy(nombre = nombre.trim(), amperaje = amperaje) else it
+            },
+        )
+    }
+
+    /** Las térmicas que colgaban de este disyuntor quedan sin disyuntor asignado. */
+    fun borrarDisyuntor(obraId: Long, id: Long): Libro = conObra(obraId) { o ->
+        o.copy(
+            disyuntores = o.disyuntores.filterNot { it.id == id },
+            circuitos = o.circuitos.map { if (it.disyuntor == id) it.copy(disyuntor = null) else it },
+        )
+    }
+
+    private fun validarDisyuntor(o: Obra, id: Long?, nombre: String, amperaje: Int?) {
+        if (nombre.isBlank()) throw Aviso("Ponele un nombre al disyuntor")
+        if (o.disyuntores.any { it.id != id && it.nombre.equals(nombre.trim(), ignoreCase = true) }) {
+            throw Aviso("Ya hay un disyuntor que se llama «${nombre.trim()}»")
+        }
+        if (amperaje != null && amperaje !in 1..200) throw Aviso("El amperaje del disyuntor tiene que ser entre 1 y 200 A")
+    }
+
     // ---- Circuitos ----
 
     fun agregarCircuito(
@@ -505,11 +553,13 @@ data class Libro(
         limite: Int,
         tipo: TipoCircuito? = null,
         amperaje: Int? = null,
+        disyuntor: Long? = null,
     ): Libro {
         val id = ultimoId + 1
         return conObra(obraId) { o ->
             validarCircuito(o, null, nombre, limite, amperaje)
-            val nuevo = Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite, tipo, amperaje)
+            val disyValido = disyuntor?.takeIf { o.disyuntor(it) != null }
+            val nuevo = Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite, tipo, amperaje, disyValido)
             o.copy(circuitos = o.circuitos + nuevo)
         }.copy(ultimoId = id)
     }
@@ -522,9 +572,11 @@ data class Libro(
         limite: Int,
         tipo: TipoCircuito? = null,
         amperaje: Int? = null,
+        disyuntor: Long? = null,
     ): Libro = conObra(obraId) { o ->
         if (o.circuito(id) == null) throw Aviso("Ese circuito ya no existe")
         validarCircuito(o, id, nombre, limite, amperaje)
+        val disyValido = disyuntor?.takeIf { o.disyuntor(it) != null }
         o.copy(
             circuitos = o.circuitos.map {
                 if (it.id == id) {
@@ -534,12 +586,26 @@ data class Libro(
                         limite = limite,
                         tipo = tipo,
                         amperaje = amperaje,
+                        disyuntor = disyValido,
                     )
                 } else {
                     it
                 }
             },
         )
+    }
+
+    /**
+     * Reordena un subconjunto (o todos) los circuitos según [idsEnOrden], dejando en sus lugares
+     * relativos a los demás circuitos de la obra.
+     */
+    fun reordenarCircuitos(obraId: Long, idsEnOrden: List<Long>): Libro = conObra(obraId) { o ->
+        val porId = o.circuitos.associateBy { it.id }
+        val validos = idsEnOrden.distinct().mapNotNull { porId[it] }
+        if (validos.size < 2) return@conObra o
+        val conjunto = validos.map { it.id }.toSet()
+        val iter = validos.iterator()
+        o.copy(circuitos = o.circuitos.map { if (it.id in conjunto) iter.next() else it })
     }
 
     /** Los ambientes y puntos que lo tenían quedan sin circuito. */
