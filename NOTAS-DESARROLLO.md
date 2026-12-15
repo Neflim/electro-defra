@@ -44,6 +44,12 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `App.kt`: el subtítulo del encabezado de la obra muestra cliente y/o dirección.
 - **Pruebas y docs:** `ObraTest.kt` (`estadoDatosDeClienteYFiltroPorEstado`, `leeJsonVersionUnoSinEstadoNiCliente`, y ampliación de `idaYVueltaPorJson`) y `README.md`.
 
+### Rediseño visual: Plano Técnico + modos oscuro y claro
+- **Tema dinámico:** se rediseñó `app/src/main/java/io/github/neflim/electrodefra/ui/Tema.kt` con la paleta semántica **Plano Técnico (Opción B)** en `ColoresOscuro` (pizarra azulada `#0B1017` + azul eléctrico `#38BDF8`) y `ColoresClaro` (papel técnico `#F2F6FA` + azul `#0284C7`), provistos vía `LocalColores` / `colores`. El ámbar (`#F5B942` / `#B45309`) queda reservado para la insignia del rayo y los avisos de «lleno» / «sin circuito». Se mantiene intacto el orden de los 8 colores de `Paleta` y se sumó `colorDeTrazo(indice, oscuro)` para mejorar el contraste de trazos y textos en modo claro.
+- **Preferencia local y barras del sistema:** `ElectroViewModel.kt` guarda `ModoTema` (`Automático` / `Oscuro` / `Claro`) en `SharedPreferences` del teléfono (sin modificar `datos.json`); `MainActivity.kt` actualiza `SystemBarStyle.dark` / `light` en vivo al cambiar el tema; se agregó `res/values-night/themes.xml` para evitar parpadeos en el arranque.
+- **Identidad eléctrica y migración de UI:** se eliminaron los colores fijos de `Piezas.kt`, `App.kt`, `Obras.kt`, `Plano.kt`, `Circuitos.kt`, `Resumen.kt` y `Ajustes.kt`. Se agregó la insignia del rayo en el encabezado de `Obras.kt`, banda lateral de color estilo térmica DIN (`Tarjeta(..., banda = ...)`) en `Circuitos.kt` y `Resumen.kt`, números tabulares (`tnum`) en conteos, grilla técnica en claro/oscuro en `Plano.kt` y selector **Apariencia** en `Ajustes.kt`.
+- **Pruebas y docs:** `app/src/test/java/io/github/neflim/electrodefra/ui/TemaTest.kt` y `README.md`.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -54,6 +60,7 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **`FileProvider` sin dependencias nuevas:** `androidx.core.content.FileProvider` ya llega transitivamente por `androidx.activity:activity-compose`, por lo que no se agregó ninguna librería en `app/build.gradle.kts`. Se validó con `assembleRelease` (R8/ProGuard + `lintVitalRelease`).
 - **Colores de alto contraste en PDF:** sobre papel blanco A4 los textos de estado (verde/ámbar/rojo) y los bordes de ambientes usan versiones oscurecidas para leerse bien tanto en pantalla como impresos, manteniendo la paleta de 8 colores para los círculos de puntos y chips de circuitos.
 - **Códigos explícitos de `EstadoObra` en JSON:** guardar `"relevada"`, `"presupuestada"`, `"en_curso"`, `"terminada"` en vez de `enum.name` evita romper datos guardados si algún día se renombra un valor del enum. Compartir `VERSION_DATOS` entre `Modelo.kt` y `Json.kt` mantiene sincronizada la versión por defecto de `Libro` con la que devuelve `libroDesdeJson`.
+- **Tema visual guardado en `SharedPreferences` (no en `datos.json`):** el modo oscuro/claro es una preferencia de cada teléfono (como el brillo) y no un dato de obra; guardarlo en `SharedPreferences` evita subir innecesariamente `VERSION_DATOS` y evita que restaurar una copia pise la preferencia visual del otro celular. Arranque por defecto en `Automático` (sigue el sistema).
 
 ---
 

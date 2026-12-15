@@ -4,18 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,27 +49,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun Tarjeta(modifier: Modifier = Modifier, borde: Color = Color(0xFF222222), contenido: @Composable ColumnScope.() -> Unit) {
+fun Tarjeta(
+    modifier: Modifier = Modifier,
+    borde: Color = colores.borde,
+    banda: Color? = null,
+    contenido: @Composable ColumnScope.() -> Unit,
+) {
     val forma = RoundedCornerShape(16.dp)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(forma)
-            .background(Panel)
-            .border(1.dp, borde, forma)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = contenido,
-    )
+    val base = modifier
+        .fillMaxWidth()
+        .clip(forma)
+        .background(colores.panel)
+        .border(1.dp, borde, forma)
+    if (banda == null) {
+        Column(
+            base.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = contenido,
+        )
+    } else {
+        // Banda vertical de color a la izquierda, como la etiqueta de cada térmica en el tablero.
+        Row(base.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(5.dp).fillMaxHeight().background(banda))
+            Column(
+                Modifier.weight(1f).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = contenido,
+            )
+        }
+    }
 }
 
 @Composable
-fun Titulo(texto: String, modifier: Modifier = Modifier, color: Color = Texto) {
+fun Titulo(texto: String, modifier: Modifier = Modifier, color: Color = colores.texto) {
     Text(texto, modifier, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
-fun Nota(texto: String, modifier: Modifier = Modifier, color: Color = Gris, centrada: Boolean = false) {
+fun Nota(texto: String, modifier: Modifier = Modifier, color: Color = colores.gris, centrada: Boolean = false) {
     Text(
         texto,
         modifier,
@@ -85,8 +105,14 @@ fun Punto(color: Color, tamano: Int = 8) {
 /** El círculo de color con la letra, igual que en el plano. */
 @Composable
 fun Marca(letra: String, color: Color, tamano: Int = 24) {
+    val c = colores
+    val borde = if (c.esOscuro) Color.Transparent else c.marcaBorde.copy(alpha = 0.28f)
     Box(
-        Modifier.size(tamano.dp).clip(CircleShape).background(color),
+        Modifier
+            .size(tamano.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(1.dp, borde, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -101,18 +127,18 @@ fun Marca(letra: String, color: Color, tamano: Int = 24) {
 
 /** Píldora con un puntito de color: `● Circuito 1  13/15`. */
 @Composable
-fun Chip(color: Color, texto: String, colorTexto: Color = Texto) {
+fun Chip(color: Color, texto: String, colorTexto: Color = colores.texto, fondo: Color = colores.superficie) {
     Row(
         Modifier
             .clip(CircleShape)
-            .background(Color(0xFF141414))
-            .border(1.dp, Borde, CircleShape)
+            .background(fondo)
+            .border(1.dp, colores.borde, CircleShape)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Punto(color)
-        Text(texto, color = colorTexto, fontSize = 12.sp)
+        Text(texto, color = colorTexto, fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
     }
 }
 
@@ -129,6 +155,7 @@ fun Campo(
     alTerminar: (() -> Unit)? = null,
     alFinal: (@Composable () -> Unit)? = null,
 ) {
+    val c = colores
     val foco = LocalFocusManager.current
     val forma = RoundedCornerShape(12.dp)
     val teclado = tipoTeclado ?: if (numerico) KeyboardType.Decimal else KeyboardType.Text
@@ -137,8 +164,8 @@ fun Campo(
         onValueChange = alCambiar,
         modifier = modifier.testTag(etiqueta).semantics { contentDescription = ayuda },
         singleLine = true,
-        textStyle = TextStyle(color = Texto, fontSize = 16.sp),
-        cursorBrush = SolidColor(Texto),
+        textStyle = TextStyle(color = c.texto, fontSize = 16.sp),
+        cursorBrush = SolidColor(c.acento),
         keyboardOptions = KeyboardOptions(
             capitalization = if (numerico || teclado == KeyboardType.Phone) KeyboardCapitalization.None else mayusculas,
             keyboardType = teclado,
@@ -154,14 +181,14 @@ fun Campo(
             Row(
                 Modifier
                     .clip(forma)
-                    .background(Color(0xFF090909))
-                    .border(1.dp, Color(0xFF2C2C2C), forma)
+                    .background(c.campo)
+                    .border(1.dp, c.bordeFuerte, forma)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.weight(1f)) {
-                    if (valor.isEmpty()) Text(ayuda, color = Color(0xFF666666), fontSize = 16.sp, maxLines = 1)
+                    if (valor.isEmpty()) Text(ayuda, color = c.gris.copy(alpha = 0.7f), fontSize = 16.sp, maxLines = 1)
                     interior()
                 }
                 alFinal?.invoke()
@@ -192,22 +219,29 @@ fun <T> Opciones(
     enUnaLinea: Boolean = false,
     alElegir: (T) -> Unit,
 ) {
+    val c = colores
     val contenido: @Composable () -> Unit = {
         for (o in opciones) {
             val activa = o.valor == elegida
             Row(
                 Modifier
                     .clip(CircleShape)
-                    .background(if (activa) Blanco else Color(0xFF191919))
-                    .border(1.dp, if (activa) Blanco else Borde, CircleShape)
+                    .background(if (activa) c.acento else c.superficie)
+                    .border(1.dp, if (activa) c.acento else c.borde, CircleShape)
                     .clickable { alElegir(o.valor) }
                     .testTag("$etiqueta-${o.nombre}")
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (o.color != null) Punto(o.color)
-                Text(o.nombre, color = if (activa) Negro else Color(0xFFCFCFCF), fontSize = 13.sp, maxLines = 1)
+                if (o.color != null) Punto(if (activa && !c.esOscuro) c.sobreAcento else o.color)
+                Text(
+                    o.nombre,
+                    color = if (activa) c.sobreAcento else c.textoSuave,
+                    fontSize = 13.sp,
+                    fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -223,17 +257,19 @@ fun <T> Opciones(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ElegirColor(elegido: Int, alElegir: (Int) -> Unit) {
+    val c = colores
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Paleta.forEachIndexed { i, c ->
+        Paleta.forEachIndexed { i, muestra ->
             val activo = i == elegido
             Box(
                 Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .border(2.dp, if (activo) Blanco else Color.Transparent, CircleShape)
+                    .border(2.dp, if (activo) c.acento else Color.Transparent, CircleShape)
                     .padding(4.dp)
                     .clip(CircleShape)
-                    .background(c)
+                    .background(muestra)
+                    .border(1.dp, if (c.esOscuro) Color.Transparent else c.marcaBorde.copy(alpha = 0.25f), CircleShape)
                     .clickable { alElegir(i) }
                     .semantics { contentDescription = NombresColores[i] }
                     .testTag("color-$i"),
@@ -244,48 +280,51 @@ fun ElegirColor(elegido: Int, alElegir: (Int) -> Unit) {
 
 @Composable
 fun Interruptor(texto: String, detalle: String, activo: Boolean, alCambiar: (Boolean) -> Unit) {
+    val c = colores
     Row(
         Modifier.fillMaxWidth().clickable { alCambiar(!activo) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(texto, color = Texto, fontSize = 14.sp)
+            Text(texto, color = c.texto, fontSize = 14.sp)
             Nota(detalle)
         }
         Switch(
             checked = activo,
             onCheckedChange = alCambiar,
-            colors = SwitchDefaults.colors(checkedTrackColor = Verde, checkedThumbColor = Negro),
+            colors = SwitchDefaults.colors(checkedTrackColor = c.ok, checkedThumbColor = c.panel),
         )
     }
 }
 
 @Composable
 fun BotonPrincipal(texto: String, alTocar: () -> Unit, modifier: Modifier = Modifier, icono: ImageVector? = null) {
+    val c = colores
     Row(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Blanco)
+            .background(c.acento)
             .clickable(onClick = alTocar)
             .testTag(texto)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icono != null) Icon(icono, null, Modifier.size(18.dp), tint = Negro)
-        Text(texto, color = Negro, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        if (icono != null) Icon(icono, null, Modifier.size(18.dp), tint = c.sobreAcento)
+        Text(texto, color = c.sobreAcento, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-fun Boton(texto: String, alTocar: () -> Unit, modifier: Modifier = Modifier, color: Color = Texto, icono: ImageVector? = null) {
+fun Boton(texto: String, alTocar: () -> Unit, modifier: Modifier = Modifier, color: Color = colores.texto, icono: ImageVector? = null) {
+    val c = colores
     val forma = RoundedCornerShape(12.dp)
     Row(
         modifier
             .clip(forma)
-            .background(Color(0xFF191919))
-            .border(1.dp, Color(0xFF2C2C2C), forma)
+            .background(c.superficie)
+            .border(1.dp, c.bordeFuerte, forma)
             .clickable(onClick = alTocar)
             .testTag(texto)
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -293,7 +332,7 @@ fun Boton(texto: String, alTocar: () -> Unit, modifier: Modifier = Modifier, col
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icono != null) Icon(icono, null, Modifier.size(16.dp), tint = color)
-        Text(texto, color = color, fontSize = 13.sp)
+        Text(texto, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -302,9 +341,10 @@ fun BotonIcono(
     icono: ImageVector,
     descripcion: String,
     alTocar: () -> Unit,
-    color: Color = Color(0xFFB0B0B0),
+    color: Color = colores.textoSuave,
     habilitado: Boolean = true,
 ) {
+    val c = colores
     Box(
         Modifier
             .size(40.dp)
@@ -314,7 +354,7 @@ fun BotonIcono(
             .testTag(descripcion),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icono, null, Modifier.size(20.dp), tint = if (habilitado) color else Color(0xFF454545))
+        Icon(icono, null, Modifier.size(20.dp), tint = if (habilitado) color else c.deshabilitado)
     }
 }
 
@@ -322,30 +362,28 @@ fun BotonIcono(
 @Composable
 fun BotonBorrar(confirmando: Boolean, alPedir: () -> Unit, alConfirmar: () -> Unit, modifier: Modifier = Modifier) {
     if (confirmando) {
-        Boton("¿Seguro? Tocá de nuevo", alConfirmar, modifier, color = Rojo, icono = Iconos.Tacho)
+        Boton("¿Seguro? Tocá de nuevo", alConfirmar, modifier, color = colores.error, icono = Iconos.Tacho)
     } else {
-        Boton("Borrar", alPedir, modifier, color = Rojo, icono = Iconos.Tacho)
+        Boton("Borrar", alPedir, modifier, color = colores.error, icono = Iconos.Tacho)
     }
 }
 
 /** Barra de progreso de bocas: verde, ámbar si está lleno, rojo si se pasó. */
 @Composable
 fun BarraBocas(bocas: Int, limite: Int, modifier: Modifier = Modifier) {
-    val color = when {
-        bocas > limite -> Rojo
-        bocas == limite -> Ambar
-        else -> Verde
-    }
+    val c = colores
+    val colorBarra = colorDeConteo(bocas, limite)
     val fraccion = if (limite <= 0) 1f else (bocas.toFloat() / limite).coerceIn(0f, 1f)
-    Box(modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFF1E1E1E))) {
+    Box(modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.rielBarra)) {
         if (fraccion > 0f) {
-            Box(Modifier.fillMaxWidth(fraccion).height(8.dp).clip(CircleShape).background(color))
+            Box(Modifier.fillMaxWidth(fraccion).height(8.dp).clip(CircleShape).background(colorBarra))
         }
     }
 }
 
+@Composable
 fun colorDeConteo(bocas: Int, limite: Int): Color = when {
-    bocas > limite -> Rojo
-    bocas == limite -> Ambar
-    else -> Verde
+    bocas > limite -> colores.error
+    bocas == limite -> colores.aviso
+    else -> colores.ok
 }

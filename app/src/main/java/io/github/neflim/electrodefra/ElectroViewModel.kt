@@ -1,6 +1,7 @@
 package io.github.neflim.electrodefra
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,7 @@ import io.github.neflim.electrodefra.nucleo.aJson
 import io.github.neflim.electrodefra.nucleo.leerLimite
 import io.github.neflim.electrodefra.nucleo.leerMetros
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
 import java.time.LocalDate
 
@@ -100,6 +102,15 @@ class FormTipo {
 
 class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     private val almacen = Almacen(app.filesDir)
+    private val preferencias = app.getSharedPreferences("preferencias", Context.MODE_PRIVATE)
+
+    var modoTema by mutableStateOf(ModoTema.desdeCodigo(preferencias.getString("tema", null)))
+        private set
+
+    fun cambiarTema(nuevo: ModoTema) {
+        modoTema = nuevo
+        preferencias.edit().putString("tema", nuevo.codigo).apply()
+    }
 
     var libro by mutableStateOf(Libro())
         private set

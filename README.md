@@ -36,6 +36,8 @@
    un PDF con el dibujo, los puntos, la leyenda, los circuitos y el resumen por ambiente para
    compartir o imprimir; **Compartir resumen en texto** lo manda como texto por WhatsApp o donde
    quieras.
+7. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
+   obra), editás los tipos de punto y hacés copias de seguridad.
 
 ### Cómo cuenta
 

@@ -36,6 +36,17 @@ fun PantallaAjustes(vm: ElectroViewModel) {
         Pagina {
             item {
                 Tarjeta {
+                    Titulo("Apariencia")
+                    Nota("En modo claro el plano se lee mejor al sol; en automático sigue el tema del celular.")
+                    Opciones(
+                        ModoTema.entries.map { Opcion(it, it.etiqueta) },
+                        vm.modoTema,
+                        "tema",
+                    ) { vm.cambiarTema(it) }
+                }
+            }
+            item {
+                Tarjeta {
                     Titulo("Tipos de punto")
                     Nota(
                         "Lo que se marca en el plano. «Cuenta» quiere decir que suma para el límite de bocas " +
@@ -52,10 +63,10 @@ fun PantallaAjustes(vm: ElectroViewModel) {
                             ) {
                                 Marca(t.letra, color(t.color), 28)
                                 Column(Modifier.weight(1f)) {
-                                    Text(t.nombre, color = Texto, fontSize = 14.sp)
+                                    Text(t.nombre, color = colores.texto, fontSize = 14.sp)
                                     Nota(if (t.cuenta) "Cuenta para el límite" else "No cuenta para el límite")
                                 }
-                                androidx.compose.material3.Icon(Iconos.Lapiz, null, Modifier.width(16.dp), tint = Gris)
+                                androidx.compose.material3.Icon(Iconos.Lapiz, null, Modifier.width(16.dp), tint = colores.gris)
                             }
                         }
                     }

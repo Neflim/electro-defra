@@ -7,7 +7,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import io.github.neflim.electrodefra.ui.App
+import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Tema
 
 class MainActivity : ComponentActivity() {
@@ -15,8 +18,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val barras = SystemBarStyle.dark(Color.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = barras, navigationBarStyle = barras)
-        setContent { Tema { App(vm) } }
+        enableEdgeToEdge()
+        setContent {
+            val oscuro = when (vm.modoTema) {
+                ModoTema.Oscuro -> true
+                ModoTema.Claro -> false
+                ModoTema.Sistema -> isSystemInDarkTheme()
+            }
+            LaunchedEffect(oscuro) {
+                val barra = if (oscuro) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barra, navigationBarStyle = barra)
+            }
+            Tema(oscuro = oscuro) { App(vm) }
+        }
     }
 }

@@ -1,17 +1,24 @@
 package io.github.neflim.electrodefra.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -26,18 +33,40 @@ import java.time.format.DateTimeFormatter
 
 private val FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
-private fun colorDeEstado(estado: EstadoObra): Color = when (estado) {
-    EstadoObra.Relevada -> Paleta[0]
-    EstadoObra.Presupuestada -> Ambar
-    EstadoObra.EnCurso -> Paleta[2]
-    EstadoObra.Terminada -> Verde
+@Composable
+private fun colorDeEstado(estado: EstadoObra): Color {
+    val c = colores
+    return when (estado) {
+        EstadoObra.Relevada -> colorDeTrazo(0, c.esOscuro)
+        EstadoObra.Presupuestada -> c.aviso
+        EstadoObra.EnCurso -> colorDeTrazo(2, c.esOscuro)
+        EstadoObra.Terminada -> c.ok
+    }
 }
 
 @Composable
 fun PantallaObras(vm: ElectroViewModel) {
+    val c = colores
     val visibles = vm.libro.obrasPorEstado(vm.filtroEstado)
     Column(Modifier.fillMaxSize()) {
-        Encabezado("Electro Defra", "Tus obras", accion = { BotonIcono(Iconos.Ajustes, "Ajustes", { vm.ir(Pantalla.Ajustes) }) })
+        Encabezado(
+            "Electro Defra",
+            "Tus obras",
+            insignia = {
+                val forma = RoundedCornerShape(12.dp)
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(forma)
+                        .background(c.insigniaFondo)
+                        .border(1.dp, c.insigniaRayo.copy(alpha = 0.35f), forma),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Iconos.Rayo, null, Modifier.size(20.dp), tint = c.insigniaRayo)
+                }
+            },
+            accion = { BotonIcono(Iconos.Ajustes, "Ajustes", { vm.ir(Pantalla.Ajustes) }) },
+        )
         Pagina {
             item {
                 if (vm.formObra.abierto) {
@@ -87,6 +116,7 @@ fun PantallaObras(vm: ElectroViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TarjetaObra(vm: ElectroViewModel, obra: Obra) {
+    val c = colores
     val tipos = vm.libro.tipos
     val pasados = obra.pasados(tipos)
     val sueltos = obra.sinCircuito(tipos).size
@@ -94,25 +124,25 @@ private fun TarjetaObra(vm: ElectroViewModel, obra: Obra) {
     val datosCliente = listOf(obra.cliente, obra.telefono).filter { it.isNotBlank() }.joinToString(" · ")
     Tarjeta(
         Modifier.clickable { vm.abrirObra(obra.id) }.testTag("obra-${obra.nombre}"),
-        borde = if (pasados > 0) Rojo.copy(alpha = 0.5f) else Color(0xFF222222),
+        borde = if (pasados > 0) c.error.copy(alpha = 0.65f) else c.borde,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Titulo(obra.nombre)
-                if (datosCliente.isNotEmpty()) Nota(datosCliente, color = Texto)
+                if (datosCliente.isNotEmpty()) Nota(datosCliente, color = c.texto)
                 if (obra.direccion.isNotBlank()) Nota(obra.direccion)
             }
             BotonIcono(Iconos.Lapiz, "Editar ${obra.nombre}", { vm.editarObra(obra.id) })
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip(colorEstado, obra.estado.etiqueta, colorEstado)
-            Chip(Gris, "${obra.ambientes.size} ${if (obra.ambientes.size == 1) "ambiente" else "ambientes"}")
-            Chip(Gris, "${obra.puntos.size} ${if (obra.puntos.size == 1) "punto" else "puntos"}")
+            Chip(c.gris, "${obra.ambientes.size} ${if (obra.ambientes.size == 1) "ambiente" else "ambientes"}")
+            Chip(c.gris, "${obra.puntos.size} ${if (obra.puntos.size == 1) "punto" else "puntos"}")
             when {
-                pasados > 0 -> Chip(Rojo, "$pasados ${if (pasados == 1) "circuito pasado" else "circuitos pasados"}", Rojo)
-                obra.circuitos.isNotEmpty() -> Chip(Verde, "Circuitos bien")
+                pasados > 0 -> Chip(c.error, "$pasados ${if (pasados == 1) "circuito pasado" else "circuitos pasados"}", c.error)
+                obra.circuitos.isNotEmpty() -> Chip(c.ok, "Circuitos bien", c.ok)
             }
-            if (sueltos > 0) Chip(Ambar, "$sueltos sin circuito", Ambar)
+            if (sueltos > 0) Chip(c.aviso, "$sueltos sin circuito", c.aviso)
         }
         Nota("Creada el ${obra.creada.format(FECHA)}")
     }
@@ -158,7 +188,7 @@ private fun FormularioObra(vm: ElectroViewModel) {
         if (editando != null) {
             val confirmando = vm.aConfirmar == Borrable(Borrable.Tipo.Obra, editando)
             BotonBorrar(confirmando, { vm.aConfirmar = Borrable(Borrable.Tipo.Obra, editando) }, { vm.borrar(Borrable(Borrable.Tipo.Obra, editando)) })
-            if (confirmando) Nota("Se borra la obra con todo su plano. No se puede deshacer.", color = Rojo)
+            if (confirmando) Nota("Se borra la obra con todo su plano. No se puede deshacer.", color = colores.error)
         }
     }
 }

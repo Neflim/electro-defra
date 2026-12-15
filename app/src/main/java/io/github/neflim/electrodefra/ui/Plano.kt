@@ -165,6 +165,7 @@ private sealed interface Agarre {
 @Composable
 fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val vista = vm.vista
+    val c = colores
     val densidad = LocalDensity.current.density
     var tamano by remember { mutableStateOf(IntSize.Zero) }
     var arrastre by remember { mutableStateOf<Arrastre?>(null) }
@@ -296,8 +297,9 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 },
         ) {
             if (vista.escala == 0f) return@Canvas
-            dibujarGrilla(vista)
-            dibujarPlano(vista, obra, vm, arrastre, pasados, medidor)
+            drawRect(c.planoFondo)
+            dibujarGrilla(vista, c)
+            dibujarPlano(vista, obra, vm, arrastre, pasados, medidor, c)
         }
 
         Column(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp)) {
@@ -307,17 +309,23 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (e in estados) {
-                        Chip(color(e.circuito.color), "${e.circuito.nombre}  ${e.bocas}/${e.circuito.limite}", colorDeConteo(e.bocas, e.circuito.limite))
+                        Chip(
+                            color(e.circuito.color),
+                            "${e.circuito.nombre}  ${e.bocas}/${e.circuito.limite}",
+                            colorDeConteo(e.bocas, e.circuito.limite),
+                            fondo = c.flotante,
+                        )
                     }
                 }
                 Row(
                     Modifier.padding(start = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
+                    val formaFlotante = RoundedCornerShape(12.dp)
+                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
                         BotonIcono(Iconos.Deshacer, "Deshacer", vm::deshacer, habilitado = vm.puedeDeshacer)
                     }
-                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
+                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
                         BotonIcono(Iconos.Encuadrar, "Encuadrar", { if (tamano != IntSize.Zero) vista.encuadrar(obra, tamano, densidad) })
                     }
                 }
@@ -348,7 +356,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
 
 // ---- Dibujo ----
 
-private fun DrawScope.dibujarGrilla(vista: Vista) {
+private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores) {
     val escala = vista.escala
     // Con mucho zoom afuera, de a 5 metros para que no sea una mancha.
     val paso = if (escala < 14 * density) 5.0 else 1.0
@@ -360,14 +368,14 @@ private fun DrawScope.dibujarGrilla(vista: Vista) {
     while (x <= hastaX) {
         val px = vista.aPantalla(x, 0.0).x
         val fuerte = Math.floorMod(Math.round(x), 5) == 0
-        drawLine(if (fuerte) Color(0xFF222222) else Color(0xFF151515), Offset(px, 0f), Offset(px, size.height), 1f)
+        drawLine(if (fuerte) c.grillaFuerte else c.grillaFina, Offset(px, 0f), Offset(px, size.height), 1f)
         x += paso
     }
     var y = desdeY
     while (y <= hastaY) {
         val py = vista.aPantalla(0.0, y).y
         val fuerte = Math.floorMod(Math.round(y), 5) == 0
-        drawLine(if (fuerte) Color(0xFF222222) else Color(0xFF151515), Offset(0f, py), Offset(size.width, py), 1f)
+        drawLine(if (fuerte) c.grillaFuerte else c.grillaFina, Offset(0f, py), Offset(size.width, py), 1f)
         y += paso
     }
 }
@@ -379,6 +387,7 @@ private fun DrawScope.dibujarPlano(
     arrastre: Arrastre?,
     pasados: Set<Long>,
     medidor: TextMeasurer,
+    c: Colores,
 ) {
     val arrastreAmbiente = arrastre as? Arrastre.DeAmbiente
     val arrastrePunto = arrastre as? Arrastre.DePunto
@@ -399,27 +408,27 @@ private fun DrawScope.dibujarPlano(
         val a = actual(original)
         val elegido = seleccion == Seleccion.DeAmbiente(a.id)
         val circuito = obra.circuito(obra.circuitoDeAmbiente(original))
-        val tinte = circuito?.let { color(it.color) }
+        val tinte = circuito?.let { colorDeTrazo(it.color, c.esOscuro) }
         val arriba = vista.aPantalla(a.x, a.y)
         val abajo = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
         val tam = Size(abajo.x - arriba.x, abajo.y - arriba.y)
-        drawRect(tinte?.copy(alpha = 0.12f) ?: Color(0xFF0C0C0C), arriba, tam)
+        drawRect(tinte?.copy(alpha = if (c.esOscuro) 0.14f else 0.11f) ?: c.ambienteVacio, arriba, tam)
         drawRect(
             when {
-                elegido -> Blanco
-                tinte != null -> tinte.copy(alpha = 0.85f)
-                else -> Color(0xFF5A5A5A)
+                elegido -> c.acento
+                tinte != null -> tinte.copy(alpha = 0.88f)
+                else -> c.ambienteBorde
             },
             arriba,
             tam,
-            style = Stroke(if (elegido) 2.5f * density else 1.6f * density),
+            style = Stroke(if (elegido) 2.5f * density else 1.7f * density),
         )
         // Nombre y medidas en la esquina de arriba.
         val anchoTexto = (tam.width - 10 * density).toInt()
         if (anchoTexto > 16 * density && tam.height > 18 * density) {
             val nombre = medidor.measure(
                 a.nombre,
-                TextStyle(color = Texto, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                TextStyle(color = c.texto, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
                 constraints = Constraints(maxWidth = anchoTexto),
@@ -428,7 +437,7 @@ private fun DrawScope.dibujarPlano(
             if (tam.height > 36 * density) {
                 val medidas = medidor.measure(
                     "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}",
-                    TextStyle(color = Gris, fontSize = 10.sp),
+                    TextStyle(color = c.gris, fontSize = 10.sp),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                     constraints = Constraints(maxWidth = anchoTexto),
@@ -438,11 +447,11 @@ private fun DrawScope.dibujarPlano(
         }
         if (elegido) {
             // Las medidas sobre los lados, y la esquina para agrandar.
-            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 12 * density))
-            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 6 * density, (arriba.y + abajo.y) / 2), alinearIzquierda = true)
-            drawCircle(Negro, 12 * density, abajo)
-            drawCircle(Blanco, 9 * density, abajo)
-            drawCircle(Negro, 3 * density, abajo)
+            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 12 * density), c)
+            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 6 * density, (arriba.y + abajo.y) / 2), c, alinearIzquierda = true)
+            drawCircle(c.planoFondo, 12 * density, abajo)
+            drawCircle(c.acento, 9 * density, abajo)
+            drawCircle(c.sobreAcento, 3 * density, abajo)
         }
     }
 
@@ -458,30 +467,36 @@ private fun DrawScope.dibujarPlano(
         val centro = vista.aPantalla(p.x, p.y)
         val elegido = seleccion == Seleccion.DePunto(p.id)
         val circuito = obra.circuitoDe(original)
-        if (elegido) drawCircle(Blanco, radio + 4 * density, centro)
+        if (elegido) drawCircle(c.acento, radio + 4 * density, centro)
         if (circuito != null && circuito in pasados && tipo.cuenta) {
-            drawCircle(Rojo, radio + 3 * density, centro, style = Stroke(2 * density))
+            drawCircle(c.error, radio + 3 * density, centro, style = Stroke(2 * density))
         }
-        drawCircle(Negro, radio + 1.2f * density, centro)
+        drawCircle(c.marcaBorde, radio + 1.2f * density, centro)
         drawCircle(color(tipo.color), radio, centro)
         val letra = medidor.measure(
             tipo.letra,
             TextStyle(color = Negro, fontSize = if (tipo.letra.length > 1) 9.sp else 11.sp, fontWeight = FontWeight.Bold),
         )
         drawText(letra, topLeft = centro - Offset(letra.size.width / 2f, letra.size.height / 2f))
-        // Un puntito blanco si se le eligió el circuito a mano (no el del ambiente).
-        if (!obra.heredaCircuito(original)) drawCircle(Blanco, 2.5f * density, centro + Offset(radio * 0.75f, -radio * 0.75f))
+        // Puntito si se le eligió el circuito a mano (no el del ambiente).
+        if (!obra.heredaCircuito(original)) {
+            val posMarca = centro + Offset(radio * 0.75f, -radio * 0.75f)
+            drawCircle(c.planoFondo, 3.6f * density, posMarca)
+            drawCircle(c.marcaManual, 2.3f * density, posMarca)
+        }
     }
 }
 
-/** Un cartelito oscuro con una medida. */
-private fun DrawScope.etiqueta(medidor: TextMeasurer, texto: String, en: Offset, alinearIzquierda: Boolean = false) {
-    val t = medidor.measure(texto, TextStyle(color = Texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+/** Un cartelito con una medida sobre el plano. */
+private fun DrawScope.etiqueta(medidor: TextMeasurer, texto: String, en: Offset, c: Colores, alinearIzquierda: Boolean = false) {
+    val t = medidor.measure(texto, TextStyle(color = c.texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
     val pad = 4 * density
     val ancho = t.size.width + 2 * pad
     val alto = t.size.height.toFloat()
     val izquierda = if (alinearIzquierda) en.x else en.x - ancho / 2
-    drawRoundRect(Color(0xE6000000), Offset(izquierda, en.y - alto / 2), Size(ancho, alto), CornerRadius(6 * density))
+    val esquina = CornerRadius(6 * density)
+    drawRoundRect(c.etiquetaFondo, Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina)
+    drawRoundRect(c.borde, Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina, style = Stroke(1f * density))
     drawText(t, topLeft = Offset(izquierda + pad, en.y - alto / 2))
 }
 
@@ -489,25 +504,26 @@ private fun DrawScope.etiqueta(medidor: TextMeasurer, texto: String, en: Offset,
 
 @Composable
 private fun Herramientas(vm: ElectroViewModel, alAgregarAmbiente: () -> Unit) {
+    val c = colores
     val forma = RoundedCornerShape(16.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(forma)
-            .background(Color(0xF2141414))
-            .border(1.dp, Borde, forma)
+            .background(c.flotante)
+            .border(1.dp, c.borde, forma)
             .horizontalScroll(rememberScrollState())
             .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Herramienta("Elegir", vm.modo == Modo.Elegir, { vm.elegirModo(Modo.Elegir) }) {
-            Icon(Iconos.Puntero, null, Modifier.size(20.dp), tint = if (vm.modo == Modo.Elegir) Negro else Texto)
+            Icon(Iconos.Puntero, null, Modifier.size(20.dp), tint = if (vm.modo == Modo.Elegir) c.sobreAcento else c.texto)
         }
         Herramienta("Ambiente", false, alAgregarAmbiente) {
-            Icon(Iconos.Cuadrado, null, Modifier.size(20.dp), tint = Texto)
+            Icon(Iconos.Cuadrado, null, Modifier.size(20.dp), tint = c.texto)
         }
-        Box(Modifier.size(1.dp, 34.dp).background(Borde))
+        Box(Modifier.size(1.dp, 34.dp).background(c.borde))
         for (t in vm.libro.tipos) {
             val activo = vm.modo == Modo.Poner(t.id)
             Herramienta(t.nombre, activo, { vm.elegirModo(Modo.Poner(t.id)) }) {
@@ -519,10 +535,11 @@ private fun Herramientas(vm: ElectroViewModel, alAgregarAmbiente: () -> Unit) {
 
 @Composable
 private fun Herramienta(nombre: String, activa: Boolean, alTocar: () -> Unit, icono: @Composable () -> Unit) {
+    val c = colores
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (activa) Blanco else Color.Transparent)
+            .background(if (activa) c.acento else Color.Transparent)
             .clickable(onClick = alTocar)
             .semantics { contentDescription = nombre }
             .testTag("herramienta-$nombre")
@@ -532,13 +549,20 @@ private fun Herramienta(nombre: String, activa: Boolean, alTocar: () -> Unit, ic
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         icono()
-        Text(nombre, color = if (activa) Negro else Gris, fontSize = 10.sp, maxLines = 1)
+        Text(
+            nombre,
+            color = if (activa) c.sobreAcento else c.gris,
+            fontSize = 10.sp,
+            fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
     }
 }
 
 /** Debajo del plano cuando no hay nada elegido: qué hacer ahora. */
 @Composable
 private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
+    val c = colores
     val modo = vm.modo
     val texto = when {
         modo is Modo.Poner -> {
@@ -548,10 +572,15 @@ private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
         obra.ambientes.isEmpty() -> "Tocá «Ambiente» para dibujar el primer rectángulo. Con dos dedos acercás y alejás."
         else -> "Tocá un ambiente o un punto para cambiarlo. Elegí un tipo de abajo para ir poniendo puntos."
     }
+    val forma = RoundedCornerShape(12.dp)
     Text(
         texto,
-        Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xE6141414)).padding(horizontal = 12.dp, vertical = 8.dp),
-        color = Gris,
+        Modifier
+            .clip(forma)
+            .background(c.flotante)
+            .border(1.dp, c.borde, forma)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        color = c.gris,
         fontSize = 12.sp,
         lineHeight = 16.sp,
     )
@@ -560,14 +589,15 @@ private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
 /** Un panel de abajo que no tapa todo el plano. */
 @Composable
 private fun Panel(contenido: @Composable () -> Unit) {
+    val c = colores
     val forma = RoundedCornerShape(16.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .heightIn(max = 300.dp)
             .clip(forma)
-            .background(Color(0xF7111111))
-            .border(1.dp, Color(0xFF2A2A2A), forma)
+            .background(c.flotante)
+            .border(1.dp, c.bordeFuerte, forma)
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -592,7 +622,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
                 Nota("${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}")
             }
             BotonIcono(Iconos.Copiar, "Duplicar", { vm.duplicarAmbiente(a.id) })
-            BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) Blanco else Gris)
+            BotonIcono(Iconos.Lapiz, "Nombre y medidas", { editando = !editando }, if (editando) colores.acento else colores.gris)
             BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
         }
         if (editando) {
@@ -613,7 +643,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
         val propio = a.circuito?.takeIf { obra.circuito(it) != null }
         val heredado = if (propio == null) obra.circuito(obra.circuitoDeAmbiente(a)) else null
         if (obra.circuitos.isEmpty()) {
-            Nota("Agregá circuitos en la pestaña «Circuitos».", color = Ambar)
+            Nota("Agregá circuitos en la pestaña «Circuitos».", color = colores.aviso)
         } else {
             Opciones(
                 listOf(Opcion<Long?>(null, if (heredado != null) "El de afuera (${heredado.nombre})" else "Sin circuito")) +
@@ -629,7 +659,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
             Nota(
                 if (vm.aConfirmar == b) "Se borra el rectángulo; los puntos quedan." else detalle(adentro?.porTipo.orEmpty(), vm.libro.tipos),
                 Modifier.weight(1f),
-                color = if (vm.aConfirmar == b) Rojo else Texto,
+                color = if (vm.aConfirmar == b) colores.error else colores.texto,
             )
             BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
         }

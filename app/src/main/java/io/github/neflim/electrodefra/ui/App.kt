@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -62,10 +63,11 @@ fun Pagina(contenido: LazyListScope.() -> Unit) {
 fun App(vm: ElectroViewModel) {
     BackHandler(enabled = vm.pantalla != Pantalla.Obras || vm.formObra.abierto) { vm.volver() }
 
+    val c = colores
     Surface(
         Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
-        color = Fondo,
-        contentColor = Texto,
+        color = c.fondo,
+        contentColor = c.texto,
     ) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             val obra = vm.obra
@@ -99,30 +101,33 @@ fun App(vm: ElectroViewModel) {
     }
 }
 
-/** Arriba de cada pantalla: volver, el título y, si hay, un botón a la derecha. */
+/** Arriba de cada pantalla: volver (o insignia), el título y, si hay, un botón a la derecha. */
 @Composable
 fun Encabezado(
     titulo: String,
     subtitulo: String = "",
     alVolver: (() -> Unit)? = null,
+    insignia: (@Composable () -> Unit)? = null,
     accion: (@Composable () -> Unit)? = null,
 ) {
+    val c = colores
     Row(
         Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (alVolver != null) BotonIcono(Iconos.Atras, "Volver", alVolver, Texto)
-        Column(Modifier.weight(1f).padding(start = if (alVolver == null) 8.dp else 2.dp)) {
+        if (alVolver != null) BotonIcono(Iconos.Atras, "Volver", alVolver, c.texto)
+        if (insignia != null) Box(Modifier.padding(start = 8.dp, end = 6.dp)) { insignia() }
+        Column(Modifier.weight(1f).padding(start = if (alVolver == null && insignia == null) 8.dp else 2.dp)) {
             Text(
                 titulo,
-                color = Texto,
+                color = c.texto,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitulo.isNotBlank()) {
-                Text(subtitulo, color = Gris, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitulo, color = c.gris, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         accion?.invoke()
@@ -140,7 +145,7 @@ private fun SinDatos(vm: ElectroViewModel, error: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Titulo("No se pudieron abrir tus datos")
-        Nota(error, color = Rojo, centrada = true)
+        Nota(error, color = colores.error, centrada = true)
         Boton("Restaurar una copia", { elegir.launch(arrayOf("*/*")) })
     }
 }
@@ -148,6 +153,7 @@ private fun SinDatos(vm: ElectroViewModel, error: String) {
 @Composable
 private fun Aviso(vm: ElectroViewModel, modifier: Modifier) {
     val mensaje = vm.mensaje ?: return
+    val c = colores
     LaunchedEffect(mensaje) {
         delay(if (mensaje.error) 6000 else 3500)
         vm.mensaje = null
@@ -158,51 +164,55 @@ private fun Aviso(vm: ElectroViewModel, modifier: Modifier) {
         modifier
             .padding(14.dp)
             .clip(forma)
-            .background(Color(0xFF1A1A1A))
-            .border(1.dp, if (mensaje.error) Rojo else Color(0xFF333333), forma)
+            .background(c.panel)
+            .border(1.dp, if (mensaje.error) c.error else c.bordeFuerte, forma)
             .clickable { vm.mensaje = null }
             .testTag("mensaje")
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        color = if (mensaje.error) Rojo else Texto,
+        color = if (mensaje.error) c.error else c.texto,
         fontSize = 13.sp,
     )
 }
 
 @Composable
 private fun Barra(vm: ElectroViewModel, alerta: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().background(Color(0xFF141414)).padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        val items: List<Triple<Pestana, ImageVector, String>> = listOf(
-            Triple(Pestana.Plano, Iconos.Plano, "Plano"),
-            Triple(Pestana.Circuitos, Iconos.Rayo, "Circuitos"),
-            Triple(Pestana.Resumen, Iconos.Lista, "Resumen"),
-        )
-        for ((destino, icono, nombre) in items) {
-            val activo = vm.pestana == destino
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (activo) Blanco else Color.Transparent)
-                    .clickable { vm.irA(destino) }
-                    .testTag("ir-${destino.name}")
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icono, null, Modifier.size(20.dp), tint = if (activo) Negro else Color(0xFFB0B0B0))
-                    Text(
-                        nombre,
-                        color = if (activo) Negro else Gris,
-                        fontSize = 11.sp,
-                        fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                    )
-                }
-                if (alerta && destino == Pestana.Circuitos) {
-                    Box(Modifier.align(Alignment.TopCenter).offset(x = 14.dp)) { Punto(Rojo) }
+    val c = colores
+    Column(Modifier.fillMaxWidth().background(c.barraFondo)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borde))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val items: List<Triple<Pestana, ImageVector, String>> = listOf(
+                Triple(Pestana.Plano, Iconos.Plano, "Plano"),
+                Triple(Pestana.Circuitos, Iconos.Rayo, "Circuitos"),
+                Triple(Pestana.Resumen, Iconos.Lista, "Resumen"),
+            )
+            for ((destino, icono, nombre) in items) {
+                val activo = vm.pestana == destino
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (activo) c.acento else Color.Transparent)
+                        .clickable { vm.irA(destino) }
+                        .testTag("ir-${destino.name}")
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(icono, null, Modifier.size(20.dp), tint = if (activo) c.sobreAcento else c.gris)
+                        Text(
+                            nombre,
+                            color = if (activo) c.sobreAcento else c.gris,
+                            fontSize = 11.sp,
+                            fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                    if (alerta && destino == Pestana.Circuitos) {
+                        Box(Modifier.align(Alignment.TopCenter).offset(x = 14.dp)) { Punto(c.error) }
+                    }
                 }
             }
         }

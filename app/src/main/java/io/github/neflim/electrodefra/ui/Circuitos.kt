@@ -11,8 +11,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,8 +38,8 @@ fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
         }
         if (sueltos.isNotEmpty()) {
             item {
-                Tarjeta(borde = Ambar.copy(alpha = 0.5f)) {
-                    Titulo("${sueltos.size} ${plural("boca", sueltos.size)} sin circuito", color = Ambar)
+                Tarjeta(borde = colores.aviso.copy(alpha = 0.6f), banda = colores.aviso) {
+                    Titulo("${sueltos.size} ${plural("boca", sueltos.size)} sin circuito", color = colores.aviso)
                     Nota(
                         "Están en ambientes que no tienen circuito, o fuera de todos. En el plano, " +
                             "tocá el ambiente y elegile uno.",
@@ -66,20 +66,22 @@ fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
 
 @Composable
 private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
+    val col = colores
     val c = e.circuito
     val colorConteo = colorDeConteo(e.bocas, c.limite)
     Tarjeta(
         Modifier.clickable { vm.editarCircuito(c.id) }.testTag("circuito-${c.nombre}"),
-        borde = if (e.pasado) Rojo.copy(alpha = 0.6f) else Color(0xFF222222),
+        borde = if (e.pasado) col.error.copy(alpha = 0.7f) else col.borde,
+        banda = color(c.color),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Punto(color(c.color), 12)
             Titulo(c.nombre, Modifier.weight(1f))
             Text(
                 "${e.bocas} / ${c.limite}",
                 color = colorConteo,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
         BarraBocas(e.bocas, c.limite)
@@ -88,8 +90,8 @@ private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
             e.lleno -> "Lleno: no entra ninguna boca más"
             else -> "Quedan ${e.libres} ${plural("boca", e.libres)} libres"
         }
-        Nota(estado, color = if (e.pasado || e.lleno) colorConteo else Gris)
-        Nota(detalle(e.porTipo, vm.libro.tipos), color = Texto)
+        Nota(estado, color = if (e.pasado || e.lleno) colorConteo else col.gris)
+        Nota(detalle(e.porTipo, vm.libro.tipos), color = col.texto)
         if (e.ambientes.isNotEmpty()) Nota("En: ${e.ambientes.joinToString(", ")}")
     }
 }
@@ -125,7 +127,7 @@ private fun FormularioCircuito(vm: ElectroViewModel) {
             val b = Borrable(Borrable.Tipo.Circuito, editando)
             val confirmando = vm.aConfirmar == b
             BotonBorrar(confirmando, { vm.aConfirmar = b }, { vm.borrar(b) })
-            if (confirmando) Nota("Los ambientes y puntos de este circuito quedan sin circuito.", color = Rojo)
+            if (confirmando) Nota("Los ambientes y puntos de este circuito quedan sin circuito.", color = colores.error)
         }
     }
 }
