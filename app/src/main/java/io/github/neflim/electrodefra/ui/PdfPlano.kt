@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AColor
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -15,23 +16,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
 import io.github.neflim.electrodefra.carpetaFotos
+import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.EstadoCircuito
 import io.github.neflim.electrodefra.nucleo.FotoParaPdf
+import io.github.neflim.electrodefra.nucleo.LadoPared
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.ResumenAmbiente
 import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.avisosActivos
+import io.github.neflim.electrodefra.nucleo.cotasDePunto
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
 import io.github.neflim.electrodefra.nucleo.encuadrarPlano
 import io.github.neflim.electrodefra.nucleo.fotosParaPdf
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.nombreArchivoPdf
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.nucleo.segmentoEn
 import java.io.File
 import java.io.FileOutputStream
 import java.time.format.DateTimeFormatter
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -69,12 +76,13 @@ fun exportarPlanoPdf(
     obra: Obra,
     tipos: List<TipoPunto>,
     incluirFotos: Boolean = false,
+    incluirCableadoYCotas: Boolean = true,
 ): File {
     val archivo = prepararArchivoExportado(contexto, nombreArchivoPdf(obra))
 
     val doc = PdfDocument()
     try {
-        val escritor = EscritorPdf(doc, contexto, obra, tipos, incluirFotos)
+        val escritor = EscritorPdf(doc, contexto, obra, tipos, incluirFotos, incluirCableadoYCotas)
         escritor.generar()
         FileOutputStream(archivo).use { doc.writeTo(it) }
     } finally {
@@ -106,6 +114,7 @@ private class EscritorPdf(
     private val obra: Obra,
     private val tipos: List<TipoPunto>,
     private val incluirFotos: Boolean,
+    private val incluirCableadoYCotas: Boolean,
 ) {
     private var numeroPagina = 0
     private var pagina: PdfDocument.Page? = null
@@ -135,11 +144,13 @@ private class EscritorPdf(
         nuevaPagina(completa = true)
         dibujarPlano()
         dibujarLeyenda()
+        if (incluirCableadoYCotas) dibujarCableado()
         dibujarCircuitos()
         dibujarTablero()
         dibujarAvisos()
         dibujarResumenAmbientes()
         dibujarTotales()
+        if (incluirCableadoYCotas) dibujarCotasPuntos()
         if (incluirFotos) dibujarFotosPuntos()
         cerrarPagina()
     }
@@ -244,6 +255,20 @@ private class EscritorPdf(
         // Ambientes más grandes primero para que los contenidos queden encima.
         val circPorAmb = obra.circuitosDeAmbientes()
         val circuitosPorId = obra.circuitos.associateBy { it.id }
+        val puertasPorAmb = obra.puertas.groupBy { it.ambienteId }
+        val suavizarAmbientes = incluirCableadoYCotas && obra.tramos.isNotEmpty()
+        val pPuertaArco = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_AMBAR
+            strokeWidth = 0.9f
+            style = Paint.Style.STROKE
+            pathEffect = DashPathEffect(floatArrayOf(2.5f, 2f), 0f)
+        }
+        val pPuertaHoja = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_AMBAR
+            strokeWidth = 1.4f
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
         for (a in obra.ambientes.sortedByDescending { it.superficie }) {
             val x1 = encuadre.x(a.x)
             val y1 = encuadre.y(a.y)
@@ -252,20 +277,134 @@ private class EscritorPdf(
             val circuito = circuitosPorId[circPorAmb[a.id]]
             val colorBase = circuito?.let { color(it.color) }
 
-            pRelleno.color = colorBase?.let { conAlpha(it, 34) } ?: 0xFFF2F2F2.toInt()
+            pRelleno.color = colorBase?.let { conAlpha(it, if (suavizarAmbientes) 18 else 34) } ?: 0xFFF2F2F2.toInt()
             c.drawRect(x1, y1, x2, y2, pRelleno)
 
             pTrazo.color = colorBase?.let { oscurecer(it, 0.72f) } ?: 0xFF666666.toInt()
             pTrazo.strokeWidth = 1.3f
             c.drawRect(x1, y1, x2, y2, pTrazo)
 
+            // Puertas sobre las paredes del ambiente (vano blanco + hoja abierta + arco de barrido).
+            for (pt in puertasPorAmb[a.id].orEmpty()) {
+                val seg = pt.segmentoEn(a)
+                val sx1 = encuadre.x(seg.x1)
+                val sy1 = encuadre.y(seg.y1)
+                val sx2 = encuadre.x(seg.x2)
+                val sy2 = encuadre.y(seg.y2)
+                val w = hypot(sx2 - sx1, sy2 - sy1)
+                if (w < 2.5f) continue
+                pTrazo.color = AColor.WHITE
+                pTrazo.strokeWidth = 2.6f
+                c.drawLine(sx1, sy1, sx2, sy2, pTrazo)
+                val hx: Float
+                val hy: Float
+                val angInicio: Float
+                when (pt.lado) {
+                    LadoPared.Arriba -> {
+                        hx = sx1
+                        hy = sy1 + w
+                        angInicio = 0f
+                    }
+                    LadoPared.Abajo -> {
+                        hx = sx1
+                        hy = sy1 - w
+                        angInicio = 270f
+                    }
+                    LadoPared.Izquierda -> {
+                        hx = sx1 + w
+                        hy = sy1
+                        angInicio = 0f
+                    }
+                    LadoPared.Derecha -> {
+                        hx = sx1 - w
+                        hy = sy1
+                        angInicio = 90f
+                    }
+                }
+                c.drawLine(sx1, sy1, hx, hy, pPuertaHoja)
+                c.drawArc(RectF(sx1 - w, sy1 - w, sx1 + w, sy1 + w), angInicio, 90f, false, pPuertaArco)
+            }
+
             val anchoDisp = (x2 - x1) - 8f
             val altoDisp = y2 - y1
             if (anchoDisp > 16f && altoDisp > 13f) {
                 c.drawText(truncarTextoPdf(a.nombre, pAmbNombre, anchoDisp), x1 + 4f, y1 + 10.5f, pAmbNombre)
                 if (altoDisp > 24f) {
-                    val med = "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}"
+                    val med = buildString {
+                        append("${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}")
+                        a.alturaTecho?.let { append(" · h ${metros(it)}") }
+                    }
                     c.drawText(truncarTextoPdf(med, pAmbMedida, anchoDisp), x1 + 4f, y1 + 19.5f, pAmbMedida)
+                }
+            }
+        }
+
+        // Cableado con colores reales y etiquetas de distancia entre cajas (debajo de los puntos).
+        if (incluirCableadoYCotas && obra.tramos.isNotEmpty()) {
+            val puntosPorId = obra.puntos.associateBy { it.id }
+            val pCable = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+            val pTierraRayas = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.BUTT
+                pathEffect = DashPathEffect(floatArrayOf(4.2f, 4.2f), 0f)
+            }
+            val pDistTexto = paintTextoPdf(6.6f, COLOR_TEXTO, negrita = true).apply { textAlign = Paint.Align.CENTER }
+            val fmDist = pDistTexto.fontMetrics
+            for (tramo in obra.tramos) {
+                val p1 = puntosPorId[tramo.desdePuntoId] ?: continue
+                val p2 = puntosPorId[tramo.hastaPuntoId] ?: continue
+                val x1 = encuadre.x(p1.x)
+                val y1 = encuadre.y(p1.y)
+                val x2 = encuadre.x(p2.x)
+                val y2 = encuadre.y(p2.y)
+                val dx = x2 - x1
+                val dy = y2 - y1
+                val largo = hypot(dx, dy)
+                if (largo < 1f) continue
+                val nx = -dy / largo
+                val ny = dx / largo
+                val k = tramo.colores.size
+                val sep = if (k > 5) 1.7f else 2.2f
+                val grosor = if (k > 5) 1.3f else 1.7f
+                tramo.colores.forEachIndexed { idx, colCable ->
+                    val desp = (idx - (k - 1) / 2f) * sep
+                    val ax = x1 + nx * desp
+                    val ay = y1 + ny * desp
+                    val bx = x2 + nx * desp
+                    val by = y2 + ny * desp
+                    if (colCable == ColorCable.Blanco) {
+                        pCable.color = 0xFF475569.toInt()
+                        pCable.strokeWidth = grosor + 1.1f
+                        c.drawLine(ax, ay, bx, by, pCable)
+                    }
+                    pCable.color = colCable.argb.toInt()
+                    pCable.strokeWidth = grosor
+                    c.drawLine(ax, ay, bx, by, pCable)
+                    val sec = colCable.argbSecundario
+                    if (sec != null) {
+                        pTierraRayas.color = sec.toInt()
+                        pTierraRayas.strokeWidth = grosor
+                        c.drawLine(ax, ay, bx, by, pTierraRayas)
+                    }
+                }
+                if (largo >= 22f) {
+                    val dist = obra.distanciaDeTramo(tramo) ?: continue
+                    val textoDist = if (tramo.distanciaManual != null) "${metros(dist)}*" else metros(dist)
+                    val mx = (x1 + x2) / 2f
+                    val my = (y1 + y2) / 2f
+                    val tw = pDistTexto.measureText(textoDist)
+                    val padH = 3.2f
+                    val padV = 2.2f
+                    val pill = RectF(mx - tw / 2f - padH, my - 5f - padV, mx + tw / 2f + padH, my + 5f + padV)
+                    pRelleno.color = AColor.WHITE
+                    c.drawRoundRect(pill, 3f, 3f, pRelleno)
+                    pTrazo.color = COLOR_BORDE
+                    pTrazo.strokeWidth = 0.6f
+                    c.drawRoundRect(pill, 3f, 3f, pTrazo)
+                    c.drawText(textoDist, mx, my - (fmDist.ascent + fmDist.descent) / 2f, pDistTexto)
                 }
             }
         }
@@ -611,6 +750,192 @@ private class EscritorPdf(
             c.drawText(supTexto, rect.left + 10f, rect.top + 32f, pChico)
         }
         y += altoCaja + 4f
+    }
+
+    private fun dibujarCableado() {
+        if (obra.tramos.isEmpty()) return
+        val coloresUsados = obra.tramos.flatMap { it.colores }.distinct()
+        val puntosPorId = obra.puntos.associateBy { it.id }
+        val tiposPorId = tipos.associateBy { it.id }
+
+        asegurarEspacio(64f)
+        canvas!!.drawText("CABLEADO", PDF_MARGEN, y + 9f, pSeccion)
+        y += 16f
+
+        // Leyenda de los colores de cable usados en esta obra.
+        val columnas = 4
+        val anchoCol = PDF_ANCHO_UTIL / columnas
+        val filasLeyenda = ceil(coloresUsados.size / columnas.toFloat()).toInt().coerceAtLeast(1)
+        asegurarEspacio(filasLeyenda * 15f + 8f)
+        val pCableLey = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        val pTierraLey = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+            pathEffect = DashPathEffect(floatArrayOf(3.5f, 3.5f), 0f)
+        }
+        coloresUsados.forEachIndexed { idx, colCable ->
+            val col = idx % columnas
+            val fila = idx / columnas
+            val ix = PDF_MARGEN + col * anchoCol
+            val iy = y + fila * 15f + 5f
+            if (colCable == ColorCable.Blanco) {
+                pCableLey.color = 0xFF475569.toInt()
+                pCableLey.strokeWidth = 3.6f
+                canvas!!.drawLine(ix, iy, ix + 16f, iy, pCableLey)
+            }
+            pCableLey.color = colCable.argb.toInt()
+            pCableLey.strokeWidth = 2.4f
+            canvas!!.drawLine(ix, iy, ix + 16f, iy, pCableLey)
+            val sec = colCable.argbSecundario
+            if (sec != null) {
+                pTierraLey.color = sec.toInt()
+                pTierraLey.strokeWidth = 2.4f
+                canvas!!.drawLine(ix, iy, ix + 16f, iy, pTierraLey)
+            }
+            canvas!!.drawText(truncarTextoPdf(colCable.etiqueta, pChico, anchoCol - 24f), ix + 22f, iy + 3f, pChico)
+        }
+        y += filasLeyenda * 15f + 6f
+
+        // Listado de cada tramo conectado con sus colores y distancia.
+        var totalMetros = 0.0
+        val pDer = paintTextoPdf(9f, COLOR_TEXTO, negrita = true).apply { textAlign = Paint.Align.RIGHT }
+        obra.tramos.forEachIndexed { idx, t ->
+            val p1 = puntosPorId[t.desdePuntoId]
+            val p2 = puntosPorId[t.hastaPuntoId]
+            val dist = obra.distanciaDeTramo(t) ?: 0.0
+            totalMetros += dist
+            val etiquetaP = { p: io.github.neflim.electrodefra.nucleo.Punto? ->
+                if (p == null) {
+                    "Punto"
+                } else {
+                    val tn = tiposPorId[p.tipo]?.nombre ?: "Punto"
+                    val amb = obra.ambienteEn(p.x, p.y)?.nombre
+                    buildString {
+                        append(tn)
+                        if (p.nota.isNotBlank()) append(" (${p.nota})")
+                        if (amb != null) append(" [$amb]")
+                    }
+                }
+            }
+            val altoFila = 25f
+            asegurarEspacio(altoFila + 4f)
+            val c = canvas!!
+            val tituloTramo = "${idx + 1}. ${etiquetaP(p1)} ↔ ${etiquetaP(p2)}"
+            val distStr = if (t.distanciaManual != null) "${metros(dist)} (manual)" else metros(dist)
+            c.drawText(truncarTextoPdf(tituloTramo, pCuerpoNegrita, PDF_ANCHO_UTIL - 95f), PDF_MARGEN, y + 10f, pCuerpoNegrita)
+            c.drawText(distStr, PDF_PAGINA_ANCHO - PDF_MARGEN, y + 10f, pDer)
+            val det = buildList {
+                add("Cables: ${t.colores.joinToString(", ") { it.etiqueta }}")
+                if (t.nota.isNotBlank()) add(t.nota)
+            }.joinToString(" · ")
+            c.drawText(truncarTextoPdf(det, pChico, PDF_ANCHO_UTIL), PDF_MARGEN + 10f, y + 20.5f, pChico)
+            c.drawLine(PDF_MARGEN, y + altoFila, PDF_PAGINA_ANCHO - PDF_MARGEN, y + altoFila, pLinea)
+            y += altoFila + 3f
+        }
+        asegurarEspacio(16f)
+        canvas!!.drawText(
+            "Suma de tramos conectados: ${metros(totalMetros)}",
+            PDF_MARGEN,
+            y + 9f,
+            pCuerpoNegrita,
+        )
+        y += 18f
+    }
+
+    private fun dibujarCotasPuntos() {
+        if (obra.puntos.isEmpty()) return
+        val tiposPorId = tipos.associateBy { it.id }
+        val ordenAmbiente = obra.ambientes.mapIndexed { idx, a -> a.id to idx }.toMap()
+        val puntosConCotas = obra.puntos
+            .map { p -> p to obra.cotasDePunto(p) }
+            .filter { (_, c) ->
+                c.ambiente != null || c.alturaPiso != null || c.conexiones.isNotEmpty()
+            }
+            .sortedBy { (_, c) -> c.ambiente?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE }
+        if (puntosConCotas.isEmpty()) return
+
+        asegurarEspacio(48f)
+        y += 8f
+        canvas!!.drawText("UBICACIÓN Y MEDIDAS DE CAJAS", PDF_MARGEN, y + 9f, pSeccion)
+        y += 16f
+
+        val pDerAltura = paintTextoPdf(8.5f, COLOR_GRIS).apply { textAlign = Paint.Align.RIGHT }
+        var ultimoAmbId: Long? = Long.MIN_VALUE
+        for ((p, cotas) in puntosConCotas) {
+            val ambId = cotas.ambiente?.id
+            if (ambId != ultimoAmbId) {
+                ultimoAmbId = ambId
+                asegurarEspacio(22f)
+                val cab = if (cotas.ambiente != null) {
+                    val a = cotas.ambiente
+                    val puertasCount = obra.puertas.count { it.ambienteId == a.id }
+                    buildList {
+                        add("${a.nombre} (${metros(a.ancho)} × ${metros(a.alto)})")
+                        a.alturaTecho?.let { add("Techo ${metros(it)}") }
+                        if (puertasCount > 0) add("$puertasCount ${plural("puerta", puertasCount)}")
+                    }.joinToString(" · ")
+                } else {
+                    "Fuera de los ambientes"
+                }
+                val rectCab = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + 16f)
+                pRelleno.color = 0xFFF3F4F6.toInt()
+                canvas!!.drawRect(rectCab, pRelleno)
+                canvas!!.drawText(truncarTextoPdf(cab, pCuerpoNegrita, PDF_ANCHO_UTIL - 12f), PDF_MARGEN + 6f, y + 11.5f, pCuerpoNegrita)
+                y += 20f
+            }
+
+            val tieneConexiones = cotas.conexiones.isNotEmpty()
+            val altoFila = if (tieneConexiones) 36f else 25f
+            asegurarEspacio(altoFila + 3f)
+            val c = canvas!!
+            val tipo = tiposPorId[p.tipo]
+            val tituloPunto = buildString {
+                append(tipo?.nombre ?: "Punto")
+                if (p.nota.isNotBlank()) append(" · ${p.nota}")
+            }
+            val alturasTexto = buildList {
+                cotas.alturaPiso?.let { add("Piso: ${metros(it)}") }
+                cotas.distTecho?.let { add("Techo: ${metros(it)}") }
+            }.joinToString(" · ")
+
+            c.drawText(truncarTextoPdf(tituloPunto, pCuerpoNegrita, PDF_ANCHO_UTIL - 155f), PDF_MARGEN + 4f, y + 10f, pCuerpoNegrita)
+            if (alturasTexto.isNotEmpty()) {
+                c.drawText(truncarTextoPdf(alturasTexto, pDerAltura, 150f), PDF_PAGINA_ANCHO - PDF_MARGEN - 4f, y + 10f, pDerAltura)
+            }
+            val lineaParedes = buildList {
+                if (cotas.paredHorizontal != null && cotas.distParedHorizontal != null) {
+                    val hEt = if (cotas.paredHorizontal == LadoPared.Izquierda) "pared izq." else "pared der."
+                    add("${metros(cotas.distParedHorizontal)} $hEt")
+                }
+                if (cotas.paredVertical != null && cotas.distParedVertical != null) {
+                    val vEt = if (cotas.paredVertical == LadoPared.Arriba) "pared sup." else "pared inf."
+                    add("${metros(cotas.distParedVertical)} $vEt")
+                }
+                if (cotas.distEsquina != null && cotas.etiquetaEsquina != null) {
+                    add("${metros(cotas.distEsquina)} de ${cotas.etiquetaEsquina}")
+                }
+                if (cotas.distPuerta != null) {
+                    add("${metros(cotas.distPuerta)} de puerta")
+                }
+            }.joinToString(" · ")
+            if (lineaParedes.isNotEmpty()) {
+                c.drawText(truncarTextoPdf(lineaParedes, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, y + 20.5f, pChico)
+            }
+            if (tieneConexiones) {
+                val conTexto = "Conectada a: " + cotas.conexiones.joinToString("; ") { con ->
+                    val ot = tiposPorId[con.otroPunto.tipo]?.nombre ?: "Punto"
+                    val on = if (con.otroPunto.nota.isNotBlank()) "$ot (${con.otroPunto.nota})" else ot
+                    "$on a ${metros(con.distanciaMetros)}"
+                }
+                c.drawText(truncarTextoPdf(conTexto, pChico, PDF_ANCHO_UTIL - 8f), PDF_MARGEN + 4f, y + 31f, pChico)
+            }
+            c.drawLine(PDF_MARGEN, y + altoFila, PDF_PAGINA_ANCHO - PDF_MARGEN, y + altoFila, pLinea)
+            y += altoFila + 3f
+        }
+        y += 6f
     }
 
     private fun dibujarFotosPuntos() {

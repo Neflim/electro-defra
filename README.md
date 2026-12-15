@@ -23,17 +23,21 @@
    generar el PDF de presupuesto en el momento.
 2. **Plano:** tocá **Ambiente** y aparece un rectángulo. Arrastralo para moverlo y arrastrá
    cualquiera de las 4 esquinas para cambiarle el tamaño (se acomoda de a 25 cm y las paredes se
-   enganchan automáticamente a los bordes de otros ambientes). Con el lápiz le
-   ponés nombre y medidas exactas, y con **Duplicar** lo copiás con sus puntos al lado. Con dos
-   dedos acercás y alejás. Arriba a la derecha tenés **Foto de fondo** (para elegir la foto de un
-   plano en papel, calibrar su escala marcando dos puntos y calcarla debajo de la grilla con control
-   de opacidad), **Deshacer** (vuelve atrás hasta los últimos 30 cambios de la obra) y **Encuadrar**.
+   enganchan automáticamente a los bordes de otros ambientes). Con el lápiz le ponés nombre, medidas
+   exactas y **altura de techo** (opcional), podés sumar **puertas** en cualquiera de sus paredes, y
+   con **Duplicar** lo copiás con sus puntos, puertas y cables al lado. Con dos dedos acercás y
+   alejás. Arriba a la derecha tenés **Fondo transparente** (atenúa los ambientes para resaltar el
+   cableado), **Foto de fondo** (para calcar un plano en papel calibrando escala con dos puntos y
+   opacidad), **Deshacer** (hasta los últimos 30 cambios) y **Encuadrar**.
 3. **Circuito de cada ambiente:** tocá el ambiente y elegí el circuito. Los puntos que pongas
    adentro van a ese circuito.
-4. **Puntos:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y tocá el plano
-   para ir poniéndolos. Cada vez que ponés uno, la app muestra cómo va el circuito
-   («Toma en Circuito 1: 11 de 15»). Al tocar un punto podés dejarle una nota y sacarle o adjuntar
-   fotos (por ejemplo, la caja antes de taparla), verlas a pantalla completa con zoom y borrarlas.
+4. **Puntos, cableado y cotas:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y
+   tocá el plano para ir poniéndolos. Al tocar un punto ves en vivo sus **cotas automáticas**
+   (distancia a las paredes más cercanas, a la esquina y a la puerta), podés cargar su **altura
+   desde el piso** (con atajos rápidos `0,3 m`, `1,1 m`, `2,1 m`, calculando sola la distancia al
+   techo), dejarle una nota y sacarle o adjuntar fotos. Con la herramienta **Cable** unís dos cajas
+   y elegís los **colores reales de conductores** (negro, verde/amarillo tierra, azul, rojo, blanco,
+   violeta, amarillo y marrón), con la distancia entre cajas calculada del plano o editable a mano.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
    que sugiere límite de bocas y amperaje de la térmica (todo editable), y asignarlo a un disyuntor.
@@ -50,9 +54,10 @@
    automática de materiales** (puntos + térmicas + disyuntores + caño y cable si cargaste el largo
    aproximado de cada circuito, lista para compartir) y una lista buscable de los puntos con nota o
    foto (al tocar uno saltás directo al plano con ese punto elegido y centrado). **Exportar plano en
-   PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el tablero, el resumen
-   por ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en texto** lo
-   manda como texto por WhatsApp o donde quieras.
+   PDF** genera un PDF con el dibujo (incluyendo puertas y cableado a color con distancias entre
+   cajas), los puntos, la leyenda, los circuitos, el tablero, el resumen por ambiente y (si lo
+   activás) la **planilla de ubicación y medidas por caja** y las fotos al final; **Compartir
+   resumen en texto** lo manda como texto por WhatsApp o donde quieras.
 8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto junto con los **materiales que lleva cada punto**, cargás los
    **precios** (valor por día de trabajo y precio de cada material) y hacés copias de seguridad.

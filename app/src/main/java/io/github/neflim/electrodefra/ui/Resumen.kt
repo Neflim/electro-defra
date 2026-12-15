@@ -46,6 +46,7 @@ import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.nucleo.textoMateriales
 import io.github.neflim.electrodefra.nucleo.textoPresupuesto
 import io.github.neflim.electrodefra.nucleo.textoResumen
+import io.github.neflim.electrodefra.nucleo.tieneCableadoOCotas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,20 +66,37 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val materiales = remember(obra, tipos) { obra.materialesDeObra(tipos) }
     val (avisosActivos, avisosOcultos) = remember(obra, tipos) { obra.avisosSeparados(tipos) }
     val tieneLargos = remember(obra) { obra.circuitos.any { (it.largoMetros ?: 0.0) > 0.0 } }
+    val tieneCableado = remember(obra) { obra.tieneCableadoOCotas() }
+    val mostrarOpcionCotas = remember(obra, tieneCableado) { tieneCableado || (obra.ambientes.isNotEmpty() && obra.puntos.isNotEmpty()) }
     var incluirFotos by remember(obra.id) { mutableStateOf(true) }
+    var incluirCableado by remember(obra.id, tieneCableado) { mutableStateOf(tieneCableado) }
     var exportandoPdf by remember { mutableStateOf(false) }
     var busqueda by remember(obra.id) { mutableStateOf("") }
 
     Pagina {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (totalFotos > 0) {
+                if (totalFotos > 0 || mostrarOpcionCotas) {
                     Tarjeta {
-                        Interruptor(
-                            "Incluir fotos de los puntos",
-                            "$totalFotos ${plural("foto", totalFotos)} al final del PDF",
-                            incluirFotos,
-                        ) { incluirFotos = it }
+                        if (mostrarOpcionCotas) {
+                            val detalleCableado = buildList {
+                                if (obra.tramos.isNotEmpty()) add("${obra.tramos.size} ${plural("tramo", obra.tramos.size)} de cable")
+                                if (obra.puertas.isNotEmpty()) add("${obra.puertas.size} ${plural("puerta", obra.puertas.size)}")
+                                add("planilla de cotas por caja")
+                            }.joinToString(" · ")
+                            Interruptor(
+                                "Incluir cableado y cotas",
+                                detalleCableado,
+                                incluirCableado,
+                            ) { incluirCableado = it }
+                        }
+                        if (totalFotos > 0) {
+                            Interruptor(
+                                "Incluir fotos de los puntos",
+                                "$totalFotos ${plural("foto", totalFotos)} al final del PDF",
+                                incluirFotos,
+                            ) { incluirFotos = it }
+                        }
                     }
                 }
                 BotonPrincipal(
@@ -89,7 +107,13 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
                         ambito.launch {
                             try {
                                 val archivo = withContext(Dispatchers.IO) {
-                                    exportarPlanoPdf(contexto, obra, tipos, incluirFotos = totalFotos > 0 && incluirFotos)
+                                    exportarPlanoPdf(
+                                        contexto,
+                                        obra,
+                                        tipos,
+                                        incluirFotos = totalFotos > 0 && incluirFotos,
+                                        incluirCableadoYCotas = mostrarOpcionCotas && incluirCableado,
+                                    )
                                 }
                                 compartirPdf(contexto, archivo, obra.nombre)
                             } catch (e: Exception) {
