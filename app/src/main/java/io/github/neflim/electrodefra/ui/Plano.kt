@@ -91,9 +91,11 @@ import io.github.neflim.electrodefra.importarFondo
 import io.github.neflim.electrodefra.importarFotoPunto
 import io.github.neflim.electrodefra.nucleo.Ambiente
 import io.github.neflim.electrodefra.nucleo.Aviso
+import io.github.neflim.electrodefra.nucleo.Circuito
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.Punto
+import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.engancharAlMover
 import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
@@ -125,6 +127,7 @@ class Vista {
 
     /** Acerca o aleja dejando quieto el lugar que está bajo los dedos. */
     fun zoom(factor: Float, centro: Offset, minimo: Float, maximo: Float) {
+        if (escala <= 0f) return
         val nueva = (escala * factor).coerceIn(minimo, maximo)
         val real = nueva / escala
         desplazamiento = centro - (centro - desplazamiento) * real
@@ -243,6 +246,16 @@ private sealed interface Agarre {
     data class MoverFondo(val fondo: FondoPlano) : Agarre
 }
 
+/** Datos derivados de la obra precalculados fuera del Canvas para no ordenar ni buscar en cada frame. */
+private class DatosDibujoPlano(
+    val ambientesOrdenados: List<Ambiente>,
+    val circuitosPorId: Map<Long, Circuito>,
+    val circuitoPorAmbiente: Map<Long, Long?>,
+    val tiposPorId: Map<Long, TipoPunto>,
+    val circuitoPorPunto: Map<Long, Long?>,
+    val heredaPorPunto: Map<Long, Boolean>,
+)
+
 @Composable
 fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val vista = vm.vista
@@ -251,9 +264,12 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val ambito = rememberCoroutineScope()
     val densidad = LocalDensity.current.density
     var tamano by remember { mutableStateOf(IntSize.Zero) }
-    var arrastre by remember { mutableStateOf<Arrastre?>(null) }
-    var bitmapFondo by remember { mutableStateOf<ImageBitmap?>(null) }
-    val medidor = rememberTextMeasurer()
+    var arrastre by remember(obra.id) { mutableStateOf<Arrastre?>(null) }
+    var bitmapFondo by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf<ImageBitmap?>(null) }
+    var fondoCargado by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf(obra.fondo == null) }
+    // Caché amplio para no re-maquetar nombres de ambientes y letras en cada frame de zoom/arrastre.
+    val medidor = rememberTextMeasurer(cacheSize = 64)
+    val guiaTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 4 * densidad)) }
 
     val elegirFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -276,10 +292,13 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
 
     LaunchedEffect(obra.fondo?.archivo, vm.versionFondo) {
         val archivo = obra.fondo?.archivo
-        bitmapFondo = if (archivo == null) {
-            null
+        if (archivo == null) {
+            bitmapFondo = null
+            fondoCargado = true
         } else {
-            withContext(Dispatchers.IO) { cargarBitmapFondo(contexto, archivo) }
+            fondoCargado = false
+            bitmapFondo = withContext(Dispatchers.IO) { cargarBitmapFondo(contexto, archivo) }
+            fondoCargado = true
         }
     }
 
@@ -290,11 +309,11 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val calibracionActual by rememberUpdatedState(vm.calibracion)
     val moverFondoActual by rememberUpdatedState(vm.panelFondoAbierto && vm.moverFondoActivo)
 
-    LaunchedEffect(tamano, obra.id) {
-        if (tamano != IntSize.Zero && vista.escala == 0f && vm.puntoACentrar == null && vm.circuitoAEncuadrar == null) {
-            val px = bitmapFondo?.let { IntSize(it.width, it.height) }
-            vista.encuadrar(obra, tamano, densidad, px)
-        }
+    LaunchedEffect(tamano, obra.id, fondoCargado) {
+        if (tamano == IntSize.Zero || vista.escala != 0f || vm.puntoACentrar != null || vm.circuitoAEncuadrar != null) return@LaunchedEffect
+        if (obra.ambientes.isEmpty() && obra.puntos.isEmpty() && obra.fondo != null && !fondoCargado) return@LaunchedEffect
+        val px = bitmapFondo?.let { IntSize(it.width, it.height) }
+        vista.encuadrar(obra, tamano, densidad, px)
     }
 
     LaunchedEffect(tamano, vm.puntoACentrar, obra.id) {
@@ -311,8 +330,29 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         vm.circuitoEncuadrado()
     }
 
-    val estados = obra.estados(vm.libro.tipos)
-    val pasados = estados.filter { it.pasado }.map { it.circuito.id }.toSet()
+    val tipos = vm.libro.tipos
+    val estados = remember(obra, tipos) { obra.estados(tipos) }
+    val pasados = remember(estados) { estados.filter { it.pasado }.map { it.circuito.id }.toSet() }
+    val datosDibujo = remember(obra, tipos) {
+        val circuitosPorId = obra.circuitos.associateBy { it.id }
+        val circPorAmb = obra.circuitosDeAmbientes()
+        val tiposPorId = tipos.associateBy { it.id }
+        val circPorPunto = HashMap<Long, Long?>(obra.puntos.size)
+        val heredaPorPunto = HashMap<Long, Boolean>(obra.puntos.size)
+        for (p in obra.puntos) {
+            val manual = p.circuito?.takeIf { it in circuitosPorId }
+            heredaPorPunto[p.id] = manual == null
+            circPorPunto[p.id] = manual ?: obra.ambienteEn(p.x, p.y)?.let { circPorAmb[it.id] }
+        }
+        DatosDibujoPlano(
+            ambientesOrdenados = obra.ambientes.sortedByDescending { it.superficie },
+            circuitosPorId = circuitosPorId,
+            circuitoPorAmbiente = circPorAmb,
+            tiposPorId = tiposPorId,
+            circuitoPorPunto = circPorPunto,
+            heredaPorPunto = heredaPorPunto,
+        )
+    }
 
     fun agarrar(pos: Offset): Agarre {
         val o = obraActual
@@ -355,6 +395,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     }
 
     fun mover(agarre: Agarre, total: Offset): Arrastre? {
+        if (vista.escala <= 0f) return null
         val dx = (total.x / vista.escala).toDouble()
         val dy = (total.y / vista.escala).toDouble()
         val tolerancia = (12 * densidad / vista.escala).toDouble()
@@ -478,7 +519,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             drawRect(c.planoFondo)
             dibujarFondoPlano(vista, obra.fondo, bitmapFondo, vm.fondoVisible, vm.opacidadFondo, arrastre)
             dibujarGrilla(vista, c)
-            dibujarPlano(vista, obra, vm, arrastre, pasados, vm.circuitoResaltado, medidor, c)
+            dibujarPlano(vista, obra, datosDibujo, vm.seleccion, arrastre, pasados, vm.circuitoResaltado, guiaTrazo, medidor, c)
             dibujarCalibracion(vista, vm.calibracion, medidor, c)
         }
 
@@ -658,38 +699,52 @@ private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores) {
 private fun DrawScope.dibujarPlano(
     vista: Vista,
     obra: Obra,
-    vm: ElectroViewModel,
+    datos: DatosDibujoPlano,
+    seleccion: Seleccion?,
     arrastre: Arrastre?,
     pasados: Set<Long>,
     circuitoResaltado: Long?,
+    guiaTrazo: PathEffect,
     medidor: TextMeasurer,
     c: Colores,
 ) {
     val arrastreAmbiente = arrastre as? Arrastre.DeAmbiente
     val arrastrePunto = arrastre as? Arrastre.DePunto
-    val seleccion = vm.seleccion
-
-    // Cómo se ve cada ambiente ahora mismo, con lo que se está arrastrando.
-    fun actual(a: Ambiente): Ambiente {
-        val ar = arrastreAmbiente ?: return a
-        return when {
-            a.id == ar.id -> a.copy(x = ar.x, y = ar.y, ancho = ar.ancho, alto = ar.alto)
-            a.id in ar.ambientes -> a.copy(x = a.x + ar.dx, y = a.y + ar.dy)
-            else -> a
-        }
-    }
 
     // Los grandes primero, así los de adentro (la cocina en el sector) quedan arriba.
-    for (original in obra.ambientes.sortedByDescending { it.superficie }) {
-        val a = actual(original)
-        val elegido = seleccion == Seleccion.DeAmbiente(a.id)
-        val idCircuitoAmb = obra.circuitoDeAmbiente(original)
-        val circuito = obra.circuito(idCircuitoAmb)
+    for (original in datos.ambientesOrdenados) {
+        val ax: Double
+        val ay: Double
+        val aancho: Double
+        val aalto: Double
+        when {
+            arrastreAmbiente != null && original.id == arrastreAmbiente.id -> {
+                ax = arrastreAmbiente.x
+                ay = arrastreAmbiente.y
+                aancho = arrastreAmbiente.ancho
+                aalto = arrastreAmbiente.alto
+            }
+            arrastreAmbiente != null && original.id in arrastreAmbiente.ambientes -> {
+                ax = original.x + arrastreAmbiente.dx
+                ay = original.y + arrastreAmbiente.dy
+                aancho = original.ancho
+                aalto = original.alto
+            }
+            else -> {
+                ax = original.x
+                ay = original.y
+                aancho = original.ancho
+                aalto = original.alto
+            }
+        }
+        val elegido = seleccion == Seleccion.DeAmbiente(original.id)
+        val idCircuitoAmb = datos.circuitoPorAmbiente[original.id]
+        val circuito = datos.circuitosPorId[idCircuitoAmb]
         val tinte = circuito?.let { colorDeTrazo(it.color, c.esOscuro) }
         val resaltado = circuitoResaltado != null && idCircuitoAmb == circuitoResaltado
         val atenuado = circuitoResaltado != null && !resaltado
-        val arriba = vista.aPantalla(a.x, a.y)
-        val abajo = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
+        val arriba = vista.aPantalla(ax, ay)
+        val abajo = vista.aPantalla(ax + aancho, ay + aalto)
         val tam = Size(abajo.x - arriba.x, abajo.y - arriba.y)
         val relleno = when {
             resaltado && tinte != null -> tinte.copy(alpha = if (c.esOscuro) 0.30f else 0.25f)
@@ -720,7 +775,7 @@ private fun DrawScope.dibujarPlano(
         val anchoTexto = (tam.width - 10 * density).toInt()
         if (anchoTexto > 16 * density && tam.height > 18 * density) {
             val nombre = medidor.measure(
-                a.nombre,
+                original.nombre,
                 TextStyle(
                     color = if (atenuado) c.texto.copy(alpha = 0.35f) else c.texto,
                     fontSize = 12.sp,
@@ -733,7 +788,7 @@ private fun DrawScope.dibujarPlano(
             drawText(nombre, topLeft = arriba + Offset(5 * density, 4 * density))
             if (tam.height > 36 * density) {
                 val medidas = medidor.measure(
-                    "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}",
+                    "${metros(aancho).removeSuffix(" m")} × ${metros(aalto)}",
                     TextStyle(color = if (atenuado) c.gris.copy(alpha = 0.35f) else c.gris, fontSize = 10.sp),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
@@ -744,8 +799,8 @@ private fun DrawScope.dibujarPlano(
         }
         if (elegido) {
             // Las medidas sobre los lados, y las 4 esquinas para cambiar el tamaño.
-            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 14 * density), c)
-            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 12 * density, (arriba.y + abajo.y) / 2), c, alinearIzquierda = true)
+            etiqueta(medidor, metros(aancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 14 * density), c)
+            etiqueta(medidor, metros(aalto), Offset(abajo.x + 12 * density, (arriba.y + abajo.y) / 2), c, alinearIzquierda = true)
             val esquinas = listOf(
                 arriba,
                 Offset(abajo.x, arriba.y),
@@ -762,7 +817,6 @@ private fun DrawScope.dibujarPlano(
 
     // Guías de enganche magnético mientras se arrastra un ambiente.
     if (arrastreAmbiente != null) {
-        val guiaTrazo = PathEffect.dashPathEffect(floatArrayOf(6 * density, 4 * density))
         arrastreAmbiente.guiaX?.let { gx ->
             val px = vista.aPantalla(gx, 0.0).x
             drawLine(c.aviso, Offset(px, 0f), Offset(px, size.height), 1.5f * density, pathEffect = guiaTrazo)
@@ -775,16 +829,26 @@ private fun DrawScope.dibujarPlano(
 
     val radio = 11 * density
     for (original in obra.puntos) {
-        val p = when {
-            arrastrePunto?.id == original.id -> original.copy(x = arrastrePunto.x, y = arrastrePunto.y)
-            arrastreAmbiente != null && original.id in arrastreAmbiente.puntos ->
-                original.copy(x = original.x + arrastreAmbiente.dx, y = original.y + arrastreAmbiente.dy)
-            else -> original
+        val px: Double
+        val py: Double
+        when {
+            arrastrePunto?.id == original.id -> {
+                px = arrastrePunto.x
+                py = arrastrePunto.y
+            }
+            arrastreAmbiente != null && original.id in arrastreAmbiente.puntos -> {
+                px = original.x + arrastreAmbiente.dx
+                py = original.y + arrastreAmbiente.dy
+            }
+            else -> {
+                px = original.x
+                py = original.y
+            }
         }
-        val tipo = vm.libro.tipo(p.tipo) ?: continue
-        val centro = vista.aPantalla(p.x, p.y)
-        val elegido = seleccion == Seleccion.DePunto(p.id)
-        val circuito = obra.circuitoDe(original)
+        val tipo = datos.tiposPorId[original.tipo] ?: continue
+        val centro = vista.aPantalla(px, py)
+        val elegido = seleccion == Seleccion.DePunto(original.id)
+        val circuito = datos.circuitoPorPunto[original.id]
         val puntoAtenuado = circuitoResaltado != null && circuito != circuitoResaltado
         val alfa = if (puntoAtenuado) 0.28f else 1f
         if (elegido) drawCircle(c.acento, radio + 4 * density, centro)
@@ -802,7 +866,7 @@ private fun DrawScope.dibujarPlano(
         )
         drawText(letra, topLeft = centro - Offset(letra.size.width / 2f, letra.size.height / 2f))
         // Puntito si se le eligió el circuito a mano (no el del ambiente).
-        if (!obra.heredaCircuito(original)) {
+        if (datos.heredaPorPunto[original.id] == false) {
             val posMarca = centro + Offset(radio * 0.75f, -radio * 0.75f)
             drawCircle(c.planoFondo.copy(alpha = alfa), 3.6f * density, posMarca)
             drawCircle(c.marcaManual.copy(alpha = alfa), 2.3f * density, posMarca)
@@ -977,10 +1041,10 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
             ) { vm.circuitoDeAmbiente(a.id, it) }
         }
 
-        val adentro = obra.resumenPorAmbiente().firstOrNull { it.ambiente?.id == a.id }
+        val porTipo = remember(obra, a.id) { obra.porTipoEnAmbiente(a.id) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Nota(
-                if (vm.aConfirmar == b) "Se borra el rectángulo; los puntos quedan." else detalle(adentro?.porTipo.orEmpty(), vm.libro.tipos),
+                if (vm.aConfirmar == b) "Se borra el rectángulo; los puntos quedan." else detalle(porTipo, vm.libro.tipos),
                 Modifier.weight(1f),
                 color = if (vm.aConfirmar == b) colores.error else colores.texto,
             )
@@ -1121,7 +1185,7 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
 private fun MiniaturaFotoPunto(archivo: String, version: Int, alTocar: () -> Unit) {
     val contexto = LocalContext.current
     val c = colores
-    var img by remember { mutableStateOf<ImageBitmap?>(null) }
+    var img by remember(archivo, version) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(archivo, version) {
         img = withContext(Dispatchers.IO) { cargarBitmapFotoPunto(contexto, archivo, maxLado = 256) }
     }
@@ -1161,8 +1225,11 @@ fun VisorFoto(vm: ElectroViewModel, obra: Obra, foto: FotoAbierta) {
     val indiceActual = fotos.indexOf(foto.archivo).coerceAtLeast(0)
 
     var img by remember(foto.archivo, vm.versionFondo) { mutableStateOf<ImageBitmap?>(null) }
+    var cargando by remember(foto.archivo, vm.versionFondo) { mutableStateOf(true) }
     LaunchedEffect(foto.archivo, vm.versionFondo) {
+        cargando = true
         img = withContext(Dispatchers.IO) { cargarBitmapFotoPunto(contexto, foto.archivo) }
+        cargando = false
     }
 
     var escala by remember(foto.archivo) { mutableFloatStateOf(1f) }
@@ -1218,7 +1285,7 @@ fun VisorFoto(vm: ElectroViewModel, obra: Obra, foto: FotoAbierta) {
                     ),
                 contentScale = ContentScale.Fit,
             )
-        } else {
+        } else if (!cargando) {
             Nota(
                 "Esta foto no está en este celular.",
                 Modifier.align(Alignment.Center).padding(24.dp),

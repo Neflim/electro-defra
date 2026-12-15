@@ -26,11 +26,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.nucleo.AvisoObra
 import io.github.neflim.electrodefra.nucleo.EstadoCircuito
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
-import io.github.neflim.electrodefra.nucleo.avisosActivos
-import io.github.neflim.electrodefra.nucleo.avisosOcultos
+import io.github.neflim.electrodefra.nucleo.avisosSeparados
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
@@ -38,8 +38,9 @@ import io.github.neflim.electrodefra.nucleo.plural
 @Composable
 fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
     val tipos = vm.libro.tipos
-    val estados = obra.estados(tipos)
-    val sueltos = obra.sinCircuito(tipos)
+    val estados = remember(obra, tipos) { obra.estados(tipos) }
+    val sueltos = remember(obra, tipos) { obra.sinCircuito(tipos) }
+    val (avisosActivos, avisosOcultos) = remember(obra, tipos) { obra.avisosSeparados(tipos) }
     Pagina {
         item {
             Nota(
@@ -59,10 +60,8 @@ fun PantallaCircuitos(vm: ElectroViewModel, obra: Obra) {
                 }
             }
         }
-        val avisosActivos = obra.avisosActivos(tipos)
-        val avisosOcultos = obra.avisosOcultos(tipos)
         if (avisosActivos.isNotEmpty() || avisosOcultos.isNotEmpty()) {
-            item { TarjetaAvisos(vm, obra) }
+            item { TarjetaAvisos(vm, obra.id, avisosActivos, avisosOcultos) }
         }
         items(estados, key = { it.circuito.id }) { e ->
             if (vm.formCircuito.editando == e.circuito.id) {
@@ -202,12 +201,14 @@ internal fun FormularioCircuito(vm: ElectroViewModel, obra: Obra) {
 
 /** Tarjeta ámbar con avisos de la obra, con opción de ignorar cada uno o volver a mostrar ignorados. */
 @Composable
-internal fun TarjetaAvisos(vm: ElectroViewModel, obra: Obra) {
+internal fun TarjetaAvisos(
+    vm: ElectroViewModel,
+    obraId: Long,
+    activos: List<AvisoObra>,
+    ocultos: List<AvisoObra>,
+) {
     val c = colores
-    val tipos = vm.libro.tipos
-    val activos = obra.avisosActivos(tipos)
-    val ocultos = obra.avisosOcultos(tipos)
-    var verOcultos by remember(obra.id) { mutableStateOf(false) }
+    var verOcultos by remember(obraId) { mutableStateOf(false) }
 
     if (activos.isEmpty() && ocultos.isEmpty()) return
 

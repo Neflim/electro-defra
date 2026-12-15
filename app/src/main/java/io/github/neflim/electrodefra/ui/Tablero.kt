@@ -51,9 +51,13 @@ import io.github.neflim.electrodefra.nucleo.Obra
 
 @Composable
 fun PantallaTablero(vm: ElectroViewModel, obra: Obra) {
-    val estados = obra.estados(vm.libro.tipos)
-    val idsDisyuntores = obra.disyuntores.map { it.id }.toSet()
-    val sinDisyuntor = estados.filter { it.circuito.disyuntor == null || it.circuito.disyuntor !in idsDisyuntores }
+    val tipos = vm.libro.tipos
+    val estados = remember(obra, tipos) { obra.estados(tipos) }
+    val porDisyuntor = remember(estados) { estados.groupBy { it.circuito.disyuntor } }
+    val sinDisyuntor = remember(obra.disyuntores, estados) {
+        val idsDisyuntores = obra.disyuntores.map { it.id }.toSet()
+        estados.filter { it.circuito.disyuntor == null || it.circuito.disyuntor !in idsDisyuntores }
+    }
 
     Pagina {
         item {
@@ -67,8 +71,7 @@ fun PantallaTablero(vm: ElectroViewModel, obra: Obra) {
             if (vm.formDisyuntor.editando == d.id) {
                 FormularioDisyuntor(vm)
             } else {
-                val suyas = estados.filter { it.circuito.disyuntor == d.id }
-                TarjetaDisyuntor(vm, obra, d, suyas)
+                TarjetaDisyuntor(vm, obra, d, porDisyuntor[d.id].orEmpty())
             }
         }
 

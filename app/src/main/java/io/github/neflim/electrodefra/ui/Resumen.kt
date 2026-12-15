@@ -34,8 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
-import io.github.neflim.electrodefra.nucleo.avisosActivos
-import io.github.neflim.electrodefra.nucleo.avisosOcultos
+import io.github.neflim.electrodefra.nucleo.avisosSeparados
 import io.github.neflim.electrodefra.nucleo.calcularPresupuesto
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.formatearFecha
@@ -58,11 +57,14 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val contexto = LocalContext.current
     val ambito = rememberCoroutineScope()
     val tipos = vm.libro.tipos
-    val resumen = obra.resumenPorAmbiente()
-    val totalFotos = obra.puntos.sumOf { it.fotos.size }
-    val todosDestacados = obra.puntosConNotaOFoto(tipos)
-    val materiales = obra.materialesDeObra(tipos)
-    val tieneLargos = obra.circuitos.any { (it.largoMetros ?: 0.0) > 0.0 }
+    val resumen = remember(obra) { obra.resumenPorAmbiente() }
+    val totales = remember(obra) { obra.totales() }
+    val superficie = remember(obra) { obra.ambientes.sumOf { it.superficie } }
+    val totalFotos = remember(obra) { obra.puntos.sumOf { it.fotos.size } }
+    val todosDestacados = remember(obra, tipos) { obra.puntosConNotaOFoto(tipos) }
+    val materiales = remember(obra, tipos) { obra.materialesDeObra(tipos) }
+    val (avisosActivos, avisosOcultos) = remember(obra, tipos) { obra.avisosSeparados(tipos) }
+    val tieneLargos = remember(obra) { obra.circuitos.any { (it.largoMetros ?: 0.0) > 0.0 } }
     var incluirFotos by remember(obra.id) { mutableStateOf(true) }
     var exportandoPdf by remember { mutableStateOf(false) }
     var busqueda by remember(obra.id) { mutableStateOf("") }
@@ -118,7 +120,6 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
             val c = colores
             Tarjeta {
                 Titulo("Toda la obra")
-                val totales = obra.totales()
                 for (t in tipos) {
                     val n = totales[t.id] ?: 0
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -132,12 +133,11 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
                         )
                     }
                 }
-                val superficie = obra.ambientes.sumOf { it.superficie }
                 if (superficie > 0) Nota("Superficie dibujada: ${"%.1f".format(superficie).replace('.', ',')} m²")
             }
         }
-        if (obra.avisosActivos(tipos).isNotEmpty() || obra.avisosOcultos(tipos).isNotEmpty()) {
-            item { TarjetaAvisos(vm, obra) }
+        if (avisosActivos.isNotEmpty() || avisosOcultos.isNotEmpty()) {
+            item { TarjetaAvisos(vm, obra.id, avisosActivos, avisosOcultos) }
         }
         item { TarjetaPresupuesto(vm, obra) }
         if (materiales.isNotEmpty()) {
@@ -187,7 +187,7 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
         if (todosDestacados.isNotEmpty()) {
             item {
                 val c = colores
-                val filtrados = obra.puntosConNotaOFoto(tipos, busqueda)
+                val filtrados = remember(obra, tipos, busqueda) { obra.puntosConNotaOFoto(tipos, busqueda) }
                 Tarjeta {
                     Titulo("Puntos con nota o foto (${todosDestacados.size})")
                     Campo(
@@ -289,7 +289,9 @@ private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
     val c = colores
     val contexto = LocalContext.current
     val ambito = rememberCoroutineScope()
-    val calc = obra.calcularPresupuesto(vm.libro.tipos, vm.libro.precios)
+    val tipos = vm.libro.tipos
+    val precios = vm.libro.precios
+    val calc = remember(obra, tipos, precios) { obra.calcularPresupuesto(tipos, precios) }
     val p = obra.presupuesto
     val diasInicial = remember(obra.id, p.diasTrabajo) {
         val dec = (p.diasTrabajo * 10).roundToLong()

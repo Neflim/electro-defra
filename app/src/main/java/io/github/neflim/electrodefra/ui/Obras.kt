@@ -59,7 +59,7 @@ private fun colorDeEstado(estado: EstadoObra): Color {
 @Composable
 fun PantallaObras(vm: ElectroViewModel) {
     val c = colores
-    val visibles = vm.libro.obrasPorEstado(vm.filtroEstado)
+    val visibles = remember(vm.libro.obras, vm.filtroEstado) { vm.libro.obrasPorEstado(vm.filtroEstado) }
     Column(Modifier.fillMaxSize()) {
         Encabezado(
             "Electro Defra",
@@ -134,8 +134,8 @@ fun PantallaObras(vm: ElectroViewModel) {
 private fun TarjetaObra(vm: ElectroViewModel, obra: Obra) {
     val c = colores
     val tipos = vm.libro.tipos
-    val pasados = obra.pasados(tipos)
-    val sueltos = obra.sinCircuito(tipos).size
+    val pasados = remember(obra, tipos) { obra.pasados(tipos) }
+    val sueltos = remember(obra, tipos) { obra.sinCircuito(tipos).size }
     val colorEstado = colorDeEstado(obra.estado)
     val datosCliente = listOf(obra.cliente, obra.telefono).filter { it.isNotBlank() }.joinToString(" · ")
     Tarjeta(
@@ -215,7 +215,9 @@ private fun TarjetaOfrecerPdf(vm: ElectroViewModel, obra: Obra) {
     val c = colores
     val contexto = LocalContext.current
     val ambito = rememberCoroutineScope()
-    val calc = obra.calcularPresupuesto(vm.libro.tipos, vm.libro.precios)
+    val tipos = vm.libro.tipos
+    val precios = vm.libro.precios
+    val calc = remember(obra, tipos, precios) { obra.calcularPresupuesto(tipos, precios) }
     var exportando by remember { mutableStateOf(false) }
 
     Tarjeta(borde = c.acento, banda = c.acento) {

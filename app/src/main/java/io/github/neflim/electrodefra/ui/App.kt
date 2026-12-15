@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -101,12 +102,12 @@ fun App(vm: ElectroViewModel) {
             // Con el teclado abierto la barra solo quitaría lugar.
             if (vm.errorDeCarga == null && vm.pantalla == Pantalla.Obra && obra != null && !WindowInsets.isImeVisible) {
                 val tipos = vm.libro.tipos
-                Barra(
-                    vm,
-                    alerta = obra.pasados(tipos) > 0 ||
+                val alerta = remember(obra, tipos) {
+                    obra.pasados(tipos) > 0 ||
                         obra.sinCircuito(tipos).isNotEmpty() ||
-                        obra.avisosActivos(tipos).isNotEmpty(),
-                )
+                        obra.avisosActivos(tipos).isNotEmpty()
+                }
+                Barra(vm, alerta = alerta)
             }
             }
             val foto = vm.fotoAbierta

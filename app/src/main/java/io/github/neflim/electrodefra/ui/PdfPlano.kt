@@ -38,11 +38,11 @@ import kotlin.math.roundToInt
 
 // Genera el PDF A4 del plano y resumen con PdfDocument (sin librerías externas) y lo comparte vía FileProvider.
 
-private const val PAGINA_ANCHO = 595
-private const val PAGINA_ALTO = 842
-private const val MARGEN = 36f
-private const val ANCHO_UTIL = PAGINA_ANCHO - 2 * MARGEN
-private const val LIMITE_INFERIOR = PAGINA_ALTO - MARGEN
+internal const val PDF_PAGINA_ANCHO = 595
+internal const val PDF_PAGINA_ALTO = 842
+internal const val PDF_MARGEN = 36f
+internal const val PDF_ANCHO_UTIL = PDF_PAGINA_ANCHO - 2 * PDF_MARGEN
+private const val LIMITE_INFERIOR = PDF_PAGINA_ALTO - PDF_MARGEN
 
 private const val COLOR_TEXTO = 0xFF141414.toInt()
 private const val COLOR_GRIS = 0xFF555555.toInt()
@@ -53,6 +53,16 @@ private const val COLOR_ROJO = 0xFFB91C1C.toInt()
 
 private val FECHA_PDF = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
+/** Prepara el archivo en `cacheDir/exportados/` limpiando solo temporales viejos (> 1 hora). */
+internal fun prepararArchivoExportado(contexto: Context, nombreArchivo: String): File {
+    val carpeta = File(contexto.cacheDir, "exportados").apply { mkdirs() }
+    val corte = System.currentTimeMillis() - 60 * 60 * 1000L
+    carpeta.listFiles()?.forEach { f ->
+        if (f.isFile && f.name != nombreArchivo && f.lastModified() < corte) f.delete()
+    }
+    return File(carpeta, nombreArchivo)
+}
+
 /** Crea el PDF en caché y devuelve el archivo listo para compartir. */
 fun exportarPlanoPdf(
     contexto: Context,
@@ -60,10 +70,7 @@ fun exportarPlanoPdf(
     tipos: List<TipoPunto>,
     incluirFotos: Boolean = false,
 ): File {
-    val carpeta = File(contexto.cacheDir, "exportados").apply { mkdirs() }
-    // Limpia exportados viejos para no juntar archivos temporales en caché.
-    carpeta.listFiles()?.forEach { it.delete() }
-    val archivo = File(carpeta, nombreArchivoPdf(obra))
+    val archivo = prepararArchivoExportado(contexto, nombreArchivoPdf(obra))
 
     val doc = PdfDocument()
     try {
@@ -103,15 +110,19 @@ private class EscritorPdf(
     private var numeroPagina = 0
     private var pagina: PdfDocument.Page? = null
     private var canvas: Canvas? = null
-    private var y = MARGEN
+    private var y = PDF_MARGEN
 
-    private val pTitulo = paintTexto(17f, COLOR_TEXTO, negrita = true)
-    private val pMarcaApp = paintTexto(9f, COLOR_GRIS, negrita = true).apply { textAlign = Paint.Align.RIGHT }
-    private val pSubtitulo = paintTexto(10f, COLOR_GRIS)
-    private val pSeccion = paintTexto(11f, COLOR_TEXTO, negrita = true)
-    private val pCuerpo = paintTexto(9.5f, COLOR_TEXTO)
-    private val pCuerpoNegrita = paintTexto(9.5f, COLOR_TEXTO, negrita = true)
-    private val pChico = paintTexto(8.5f, COLOR_GRIS)
+    private val pTitulo = paintTextoPdf(17f, COLOR_TEXTO, negrita = true)
+    private val pMarcaApp = paintTextoPdf(9f, COLOR_GRIS, negrita = true).apply { textAlign = Paint.Align.RIGHT }
+    private val pSubtitulo = paintTextoPdf(10f, COLOR_GRIS)
+    private val pSeccion = paintTextoPdf(11f, COLOR_TEXTO, negrita = true)
+    private val pCuerpo = paintTextoPdf(9.5f, COLOR_TEXTO)
+    private val pCuerpoNegrita = paintTextoPdf(9.5f, COLOR_TEXTO, negrita = true)
+    private val pChico = paintTextoPdf(8.5f, COLOR_GRIS)
+    private val pDerechaEstado = paintTextoPdf(9f, COLOR_VERDE, negrita = true).apply { textAlign = Paint.Align.RIGHT }
+    private val pCabTablero = paintTextoPdf(9.5f, COLOR_TEXTO, negrita = true)
+    private val pDerTablero = paintTextoPdf(8.5f, COLOR_VERDE, negrita = true).apply { textAlign = Paint.Align.RIGHT }
+    private val pCircAmbiente = paintTextoPdf(8.5f, COLOR_GRIS).apply { textAlign = Paint.Align.RIGHT }
     private val pLinea = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_BORDE
         strokeWidth = 0.8f
@@ -136,38 +147,38 @@ private class EscritorPdf(
     private fun nuevaPagina(completa: Boolean) {
         cerrarPagina()
         numeroPagina++
-        val info = PdfDocument.PageInfo.Builder(PAGINA_ANCHO, PAGINA_ALTO, numeroPagina).create()
+        val info = PdfDocument.PageInfo.Builder(PDF_PAGINA_ANCHO, PDF_PAGINA_ALTO, numeroPagina).create()
         val p = doc.startPage(info)
         pagina = p
         val c = p.canvas
         canvas = c
         c.drawColor(AColor.WHITE)
-        y = MARGEN
+        y = PDF_MARGEN
 
         if (completa) {
-            c.drawText("Electro Defra", PAGINA_ANCHO - MARGEN, y + 12f, pMarcaApp)
-            c.drawText(truncar(obra.nombre, pTitulo, ANCHO_UTIL - 90f), MARGEN, y + 14f, pTitulo)
+            c.drawText("Electro Defra", PDF_PAGINA_ANCHO - PDF_MARGEN, y + 12f, pMarcaApp)
+            c.drawText(truncarTextoPdf(obra.nombre, pTitulo, PDF_ANCHO_UTIL - 90f), PDF_MARGEN, y + 14f, pTitulo)
             y += 22f
             val sub = buildList {
                 add(obra.estado.etiqueta)
                 if (obra.direccion.isNotBlank()) add(obra.direccion)
                 add("Relevado el ${obra.creada.format(FECHA_PDF)}")
             }.joinToString(" · ")
-            c.drawText(truncar(sub, pSubtitulo, ANCHO_UTIL), MARGEN, y + 8f, pSubtitulo)
+            c.drawText(truncarTextoPdf(sub, pSubtitulo, PDF_ANCHO_UTIL), PDF_MARGEN, y + 8f, pSubtitulo)
             y += 14f
             val datosCliente = listOf(obra.cliente, obra.telefono).filter { it.isNotBlank() }.joinToString(" · ")
             if (datosCliente.isNotEmpty()) {
-                c.drawText(truncar("Cliente: $datosCliente", pSubtitulo, ANCHO_UTIL), MARGEN, y + 8f, pSubtitulo)
+                c.drawText(truncarTextoPdf("Cliente: $datosCliente", pSubtitulo, PDF_ANCHO_UTIL), PDF_MARGEN, y + 8f, pSubtitulo)
                 y += 14f
             }
             y += 2f
-            c.drawLine(MARGEN, y, PAGINA_ANCHO - MARGEN, y, pLinea)
+            c.drawLine(PDF_MARGEN, y, PDF_PAGINA_ANCHO - PDF_MARGEN, y, pLinea)
             y += 12f
         } else {
-            c.drawText(truncar("${obra.nombre} (cont.)", pSubtitulo, ANCHO_UTIL - 60f), MARGEN, y + 8f, pSubtitulo)
-            c.drawText("Pág. $numeroPagina", PAGINA_ANCHO - MARGEN, y + 8f, pMarcaApp)
+            c.drawText(truncarTextoPdf("${obra.nombre} (cont.)", pSubtitulo, PDF_ANCHO_UTIL - 60f), PDF_MARGEN, y + 8f, pSubtitulo)
+            c.drawText("Pág. $numeroPagina", PDF_PAGINA_ANCHO - PDF_MARGEN, y + 8f, pMarcaApp)
             y += 14f
-            c.drawLine(MARGEN, y, PAGINA_ANCHO - MARGEN, y, pLinea)
+            c.drawLine(PDF_MARGEN, y, PDF_PAGINA_ANCHO - PDF_MARGEN, y, pLinea)
             y += 12f
         }
     }
@@ -189,7 +200,7 @@ private class EscritorPdf(
     private fun dibujarPlano() {
         val c = canvas!!
         val altoCaja = 310f
-        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoCaja)
+        val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + altoCaja)
 
         pRelleno.color = 0xFFFAFAFA.toInt()
         c.drawRoundRect(rect, 6f, 6f, pRelleno)
@@ -197,7 +208,7 @@ private class EscritorPdf(
 
         val encuadre = encuadrarPlano(obra, rect.left, rect.top, rect.width(), rect.height(), margen = 22f)
         if (encuadre == null) {
-            val pVacio = paintTexto(10.5f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
+            val pVacio = paintTextoPdf(10.5f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
             c.drawText("Todavía no hay ambientes ni puntos dibujados en el plano.", rect.centerX(), rect.centerY(), pVacio)
             y += altoCaja + 12f
             return
@@ -227,16 +238,18 @@ private class EscritorPdf(
             gy += paso
         }
 
-        val pAmbNombre = paintTexto(8.5f, COLOR_TEXTO, negrita = true)
-        val pAmbMedida = paintTexto(7.5f, COLOR_GRIS)
+        val pAmbNombre = paintTextoPdf(8.5f, COLOR_TEXTO, negrita = true)
+        val pAmbMedida = paintTextoPdf(7.5f, COLOR_GRIS)
 
         // Ambientes más grandes primero para que los contenidos queden encima.
+        val circPorAmb = obra.circuitosDeAmbientes()
+        val circuitosPorId = obra.circuitos.associateBy { it.id }
         for (a in obra.ambientes.sortedByDescending { it.superficie }) {
             val x1 = encuadre.x(a.x)
             val y1 = encuadre.y(a.y)
             val x2 = encuadre.x(a.x + a.ancho)
             val y2 = encuadre.y(a.y + a.alto)
-            val circuito = obra.circuito(obra.circuitoDeAmbiente(a))
+            val circuito = circuitosPorId[circPorAmb[a.id]]
             val colorBase = circuito?.let { color(it.color) }
 
             pRelleno.color = colorBase?.let { conAlpha(it, 34) } ?: 0xFFF2F2F2.toInt()
@@ -249,10 +262,10 @@ private class EscritorPdf(
             val anchoDisp = (x2 - x1) - 8f
             val altoDisp = y2 - y1
             if (anchoDisp > 16f && altoDisp > 13f) {
-                c.drawText(truncar(a.nombre, pAmbNombre, anchoDisp), x1 + 4f, y1 + 10.5f, pAmbNombre)
+                c.drawText(truncarTextoPdf(a.nombre, pAmbNombre, anchoDisp), x1 + 4f, y1 + 10.5f, pAmbNombre)
                 if (altoDisp > 24f) {
                     val med = "${metros(a.ancho).removeSuffix(" m")} × ${metros(a.alto)}"
-                    c.drawText(truncar(med, pAmbMedida, anchoDisp), x1 + 4f, y1 + 19.5f, pAmbMedida)
+                    c.drawText(truncarTextoPdf(med, pAmbMedida, anchoDisp), x1 + 4f, y1 + 19.5f, pAmbMedida)
                 }
             }
         }
@@ -260,8 +273,8 @@ private class EscritorPdf(
         // Puntos con su color y letra.
         val pasados = obra.estados(tipos).filter { it.pasado }.map { it.circuito.id }.toSet()
         val radio = 8.2f
-        val pLetraUna = paintTexto(7.8f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
-        val pLetraDos = paintTexto(6.6f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val pLetraUna = paintTextoPdf(7.8f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val pLetraDos = paintTextoPdf(6.6f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
 
         for (p in obra.puntos) {
             val tipo = tipos.firstOrNull { it.id == p.tipo } ?: continue
@@ -308,7 +321,7 @@ private class EscritorPdf(
             c.drawLine(bx1, by, bx2, by, pTrazo)
             c.drawLine(bx1, by - 3f, bx1, by + 3f, pTrazo)
             c.drawLine(bx2, by - 3f, bx2, by + 3f, pTrazo)
-            val pEscala = paintTexto(7.5f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
+            val pEscala = paintTextoPdf(7.5f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
             c.drawText(metros(metrosBarra), (bx1 + bx2) / 2f, by - 4f, pEscala)
         }
 
@@ -324,17 +337,17 @@ private class EscritorPdf(
         asegurarEspacio(altura)
 
         val c = canvas!!
-        c.drawText("LEYENDA DE TIPOS", MARGEN, y + 9f, pSeccion)
+        c.drawText("LEYENDA DE TIPOS", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
 
-        val anchoCol = ANCHO_UTIL / columnas
-        val pLetra = paintTexto(6.2f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val anchoCol = PDF_ANCHO_UTIL / columnas
+        val pLetra = paintTextoPdf(6.2f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
         val fm = pLetra.fontMetrics
 
         tipos.forEachIndexed { idx, t ->
             val col = idx % columnas
             val fila = idx / columnas
-            val ix = MARGEN + col * anchoCol
+            val ix = PDF_MARGEN + col * anchoCol
             val iy = y + fila * 18f
             val cx = ix + 7f
             val cy = iy + 6f
@@ -347,18 +360,18 @@ private class EscritorPdf(
             c.drawText(t.letra, cx, cy - (fm.ascent + fm.descent) / 2f, pLetra)
 
             val etiqueta = if (t.cuenta) t.nombre else "${t.nombre} (no suma)"
-            c.drawText(truncar(etiqueta, pCuerpo, anchoCol - 22f), ix + 18f, iy + 9.5f, pCuerpo)
+            c.drawText(truncarTextoPdf(etiqueta, pCuerpo, anchoCol - 22f), ix + 18f, iy + 9.5f, pCuerpo)
         }
         y += filas * 18f
 
         if (hayManuales) {
-            val cx = MARGEN + 6f
+            val cx = PDF_MARGEN + 6f
             val cy = y + 5f
             pRelleno.color = COLOR_TEXTO
             c.drawCircle(cx, cy, 2.5f, pRelleno)
             pRelleno.color = AColor.WHITE
             c.drawCircle(cx, cy, 1.3f, pRelleno)
-            c.drawText("Punto con circuito elegido a mano (no el del ambiente)", MARGEN + 14f, y + 8.5f, pChico)
+            c.drawText("Punto con circuito elegido a mano (no el del ambiente)", PDF_MARGEN + 14f, y + 8.5f, pChico)
             y += 14f
         }
         y += 8f
@@ -369,11 +382,11 @@ private class EscritorPdf(
         val sueltos = obra.sinCircuito(tipos)
         asegurarEspacio(48f)
 
-        canvas!!.drawText("CIRCUITOS", MARGEN, y + 9f, pSeccion)
+        canvas!!.drawText("CIRCUITOS", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
 
         if (estados.isEmpty()) {
-            canvas!!.drawText("Sin circuitos cargados.", MARGEN, y + 9f, pChico)
+            canvas!!.drawText("Sin circuitos cargados.", PDF_MARGEN, y + 9f, pChico)
             y += 18f
         } else {
             for (e in estados) {
@@ -383,10 +396,10 @@ private class EscritorPdf(
 
         if (sueltos.isNotEmpty()) {
             asegurarEspacio(18f)
-            val pAlerta = paintTexto(9f, COLOR_AMBAR, negrita = true)
+            val pAlerta = paintTextoPdf(9f, COLOR_AMBAR, negrita = true)
             canvas!!.drawText(
                 "Atención: ${sueltos.size} ${plural("boca", sueltos.size)} sin circuito asignado.",
-                MARGEN,
+                PDF_MARGEN,
                 y + 9f,
                 pAlerta,
             )
@@ -401,7 +414,7 @@ private class EscritorPdf(
         asegurarEspacio(altoCaja + 6f)
 
         val c = canvas!!
-        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoCaja)
+        val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + altoCaja)
         pRelleno.color = 0xFFFAFAFA.toInt()
         c.drawRoundRect(rect, 5f, 5f, pRelleno)
         pTrazo.color = if (e.pasado) COLOR_ROJO else COLOR_BORDE
@@ -416,10 +429,10 @@ private class EscritorPdf(
             e.circuito.amperaje?.let { add("${it} A") }
         }.joinToString(" · ")
         val nombreCircuito = if (ficha.isEmpty()) e.circuito.nombre else "${e.circuito.nombre} ($ficha)"
-        c.drawText(truncar(nombreCircuito, pCuerpoNegrita, 260f), rect.left + 22f, rect.top + 15f, pCuerpoNegrita)
+        c.drawText(truncarTextoPdf(nombreCircuito, pCuerpoNegrita, 260f), rect.left + 22f, rect.top + 15f, pCuerpoNegrita)
 
         // Conteo y estado a la derecha.
-        val colorEstado = when {
+        pDerechaEstado.color = when {
             e.pasado -> COLOR_ROJO
             e.lleno -> COLOR_AMBAR
             else -> COLOR_VERDE
@@ -429,14 +442,13 @@ private class EscritorPdf(
             e.lleno -> "Lleno"
             else -> "${e.libres} libres"
         }
-        val pDerecha = paintTexto(9f, colorEstado, negrita = true).apply { textAlign = Paint.Align.RIGHT }
-        c.drawText("${e.bocas} / ${e.circuito.limite} bocas · $estadoTexto", rect.right - 10f, rect.top + 15f, pDerecha)
+        c.drawText("${e.bocas} / ${e.circuito.limite} bocas · $estadoTexto", rect.right - 10f, rect.top + 15f, pDerechaEstado)
 
         // Detalle por tipo y ambientes.
-        c.drawText(truncar(detalle(e.porTipo, tipos), pChico, ANCHO_UTIL - 24f), rect.left + 22f, rect.top + 27f, pChico)
+        c.drawText(truncarTextoPdf(detalle(e.porTipo, tipos), pChico, PDF_ANCHO_UTIL - 24f), rect.left + 22f, rect.top + 27f, pChico)
         if (tieneAmbientes) {
             c.drawText(
-                truncar("En: ${e.ambientes.joinToString(", ")}", pChico, ANCHO_UTIL - 24f),
+                truncarTextoPdf("En: ${e.ambientes.joinToString(", ")}", pChico, PDF_ANCHO_UTIL - 24f),
                 rect.left + 22f,
                 rect.top + 38f,
                 pChico,
@@ -450,7 +462,7 @@ private class EscritorPdf(
         if (obra.disyuntores.isEmpty() && estados.isEmpty()) return
 
         asegurarEspacio(48f)
-        canvas!!.drawText("TABLERO", MARGEN, y + 9f, pSeccion)
+        canvas!!.drawText("TABLERO", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
 
         val idsDisyuntores = obra.disyuntores.map { it.id }.toSet()
@@ -475,15 +487,15 @@ private class EscritorPdf(
         asegurarEspacio(altoBloque + 6f)
 
         val c = canvas!!
-        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoBloque)
+        val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + altoBloque)
         pRelleno.color = 0xFFFAFAFA.toInt()
         c.drawRoundRect(rect, 5f, 5f, pRelleno)
         pTrazo.color = if (esAlerta) COLOR_AMBAR else COLOR_BORDE
         pTrazo.strokeWidth = 0.8f
         c.drawRoundRect(rect, 5f, 5f, pTrazo)
 
-        val pCab = paintTexto(9.5f, if (esAlerta) COLOR_AMBAR else COLOR_TEXTO, negrita = true)
-        c.drawText(truncar(titulo, pCab, ANCHO_UTIL - 20f), rect.left + 10f, rect.top + 14f, pCab)
+        pCabTablero.color = if (esAlerta) COLOR_AMBAR else COLOR_TEXTO
+        c.drawText(truncarTextoPdf(titulo, pCabTablero, PDF_ANCHO_UTIL - 20f), rect.left + 10f, rect.top + 14f, pCabTablero)
 
         var fy = rect.top + altoCabecera + 4f
         if (termicas.isEmpty()) {
@@ -496,14 +508,13 @@ private class EscritorPdf(
                 val amp = circ.amperaje?.let { "[${it} A] " } ?: ""
                 val tipo = circ.tipo?.let { " · ${it.etiqueta}" } ?: ""
                 val textoIzq = "${idx + 1}. $amp${circ.nombre}$tipo"
-                c.drawText(truncar(textoIzq, pCuerpo, ANCHO_UTIL - 120f), rect.left + 25f, fy + 10f, pCuerpo)
-                val colorConteo = when {
+                c.drawText(truncarTextoPdf(textoIzq, pCuerpo, PDF_ANCHO_UTIL - 120f), rect.left + 25f, fy + 10f, pCuerpo)
+                pDerTablero.color = when {
                     e.pasado -> COLOR_ROJO
                     e.lleno -> COLOR_AMBAR
                     else -> COLOR_VERDE
                 }
-                val pDer = paintTexto(8.5f, colorConteo, negrita = true).apply { textAlign = Paint.Align.RIGHT }
-                c.drawText("${e.bocas}/${circ.limite} bocas", rect.right - 10f, fy + 10f, pDer)
+                c.drawText("${e.bocas}/${circ.limite} bocas", rect.right - 10f, fy + 10f, pDerTablero)
                 fy += altoFila
             }
         }
@@ -514,21 +525,21 @@ private class EscritorPdf(
         val avisos = obra.avisosActivos(tipos)
         if (avisos.isEmpty()) return
         asegurarEspacio(44f)
-        canvas!!.drawText("AVISOS", MARGEN, y + 9f, pSeccion)
+        canvas!!.drawText("AVISOS", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
-        val pTitAviso = paintTexto(9f, COLOR_AMBAR, negrita = true)
+        val pTitAviso = paintTextoPdf(9f, COLOR_AMBAR, negrita = true)
         for (a in avisos) {
             val alto = 28f
             asegurarEspacio(alto + 4f)
             val c = canvas!!
-            val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + alto)
+            val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + alto)
             pRelleno.color = 0xFFFFFBEB.toInt()
             c.drawRoundRect(rect, 4f, 4f, pRelleno)
             pTrazo.color = COLOR_AMBAR
             pTrazo.strokeWidth = 0.7f
             c.drawRoundRect(rect, 4f, 4f, pTrazo)
-            c.drawText(truncar(a.titulo, pTitAviso, ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 11f, pTitAviso)
-            c.drawText(truncar(a.detalle, pChico, ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 22f, pChico)
+            c.drawText(truncarTextoPdf(a.titulo, pTitAviso, PDF_ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 11f, pTitAviso)
+            c.drawText(truncarTextoPdf(a.detalle, pChico, PDF_ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 22f, pChico)
             y += alto + 5f
         }
         y += 6f
@@ -538,11 +549,11 @@ private class EscritorPdf(
         val resumen = obra.resumenPorAmbiente()
         asegurarEspacio(44f)
 
-        canvas!!.drawText("RESUMEN POR AMBIENTE", MARGEN, y + 9f, pSeccion)
+        canvas!!.drawText("RESUMEN POR AMBIENTE", PDF_MARGEN, y + 9f, pSeccion)
         y += 16f
 
         if (resumen.isEmpty()) {
-            canvas!!.drawText("Sin ambientes cargados.", MARGEN, y + 9f, pChico)
+            canvas!!.drawText("Sin ambientes cargados.", PDF_MARGEN, y + 9f, pChico)
             y += 18f
             return
         }
@@ -567,15 +578,13 @@ private class EscritorPdf(
             ""
         }
 
-        c.drawText(truncar(titulo, pCuerpoNegrita, 330f), MARGEN, y + 10f, pCuerpoNegrita)
+        c.drawText(truncarTextoPdf(titulo, pCuerpoNegrita, 330f), PDF_MARGEN, y + 10f, pCuerpoNegrita)
         if (circuitoTexto.isNotEmpty()) {
-            val pCirc = paintTexto(8.5f, if (circuitoTexto == "Sin circuito") COLOR_AMBAR else COLOR_GRIS).apply {
-                textAlign = Paint.Align.RIGHT
-            }
-            c.drawText(truncar(circuitoTexto, pCirc, 180f), PAGINA_ANCHO - MARGEN, y + 10f, pCirc)
+            pCircAmbiente.color = if (circuitoTexto == "Sin circuito") COLOR_AMBAR else COLOR_GRIS
+            c.drawText(truncarTextoPdf(circuitoTexto, pCircAmbiente, 180f), PDF_PAGINA_ANCHO - PDF_MARGEN, y + 10f, pCircAmbiente)
         }
-        c.drawText(truncar(detalle(r.porTipo, tipos), pChico, ANCHO_UTIL), MARGEN, y + 21f, pChico)
-        c.drawLine(MARGEN, y + altoFila, PAGINA_ANCHO - MARGEN, y + altoFila, pLinea)
+        c.drawText(truncarTextoPdf(detalle(r.porTipo, tipos), pChico, PDF_ANCHO_UTIL), PDF_MARGEN, y + 21f, pChico)
+        c.drawLine(PDF_MARGEN, y + altoFila, PDF_PAGINA_ANCHO - PDF_MARGEN, y + altoFila, pLinea)
         y += altoFila + 4f
     }
 
@@ -586,13 +595,13 @@ private class EscritorPdf(
         asegurarEspacio(altoCaja + 4f)
 
         val c = canvas!!
-        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoCaja)
+        val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + altoCaja)
         pRelleno.color = 0xFFF3F4F6.toInt()
         c.drawRoundRect(rect, 5f, 5f, pRelleno)
         c.drawRoundRect(rect, 5f, 5f, pLinea)
 
         c.drawText(
-            truncar("TOTAL: ${detalle(totales, tipos)}", pCuerpoNegrita, ANCHO_UTIL - 20f),
+            truncarTextoPdf("TOTAL: ${detalle(totales, tipos)}", pCuerpoNegrita, PDF_ANCHO_UTIL - 20f),
             rect.left + 10f,
             rect.top + 18f,
             pCuerpoNegrita,
@@ -609,11 +618,11 @@ private class EscritorPdf(
         if (fotos.isEmpty()) return
         val dirFotos = carpetaFotos(contexto)
         val pImagen = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val pLetra = paintTexto(7f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val pLetra = paintTextoPdf(7f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
         val fm = pLetra.fontMetrics
 
         nuevaPagina(completa = false)
-        canvas!!.drawText("FOTOS DE LOS PUNTOS", MARGEN, y + 9f, pSeccion)
+        canvas!!.drawText("FOTOS DE LOS PUNTOS", PDF_MARGEN, y + 9f, pSeccion)
         y += 18f
 
         val altoTarjeta = 344f
@@ -633,7 +642,7 @@ private class EscritorPdf(
     ) {
         val c = canvas!!
         val tipo = tipos.firstOrNull { it.id == item.punto.tipo }
-        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoTarjeta)
+        val rect = RectF(PDF_MARGEN, y, PDF_MARGEN + PDF_ANCHO_UTIL, y + altoTarjeta)
         pRelleno.color = 0xFFFAFAFA.toInt()
         c.drawRoundRect(rect, 6f, 6f, pRelleno)
         pTrazo.color = COLOR_BORDE
@@ -655,8 +664,8 @@ private class EscritorPdf(
 
         val titulo = "${tipo?.nombre ?: "Punto"} · ${item.ambiente}"
         val izqTexto = rect.left + 32f
-        val anchoTitulo = ANCHO_UTIL - 100f
-        c.drawText(truncar(titulo, pCuerpoNegrita, anchoTitulo), izqTexto, cabeceraY + 10.5f, pCuerpoNegrita)
+        val anchoTitulo = PDF_ANCHO_UTIL - 100f
+        c.drawText(truncarTextoPdf(titulo, pCuerpoNegrita, anchoTitulo), izqTexto, cabeceraY + 10.5f, pCuerpoNegrita)
 
         if (item.totalDelPunto > 1) {
             c.drawText("Foto ${item.numero}/${item.totalDelPunto}", rect.right - 10f, cabeceraY + 10.5f, pMarcaApp)
@@ -669,7 +678,7 @@ private class EscritorPdf(
             if (circuitoNombre != null) add("Circuito: $circuitoNombre")
         }.joinToString(" · ")
         if (lineaDetalle.isNotEmpty()) {
-            c.drawText(truncar(lineaDetalle, pChico, ANCHO_UTIL - 42f), izqTexto, cabeceraY + 7f, pChico)
+            c.drawText(truncarTextoPdf(lineaDetalle, pChico, PDF_ANCHO_UTIL - 42f), izqTexto, cabeceraY + 7f, pChico)
             cabeceraY += 13f
         }
 
@@ -699,7 +708,7 @@ private class EscritorPdf(
                 bitmap.recycle()
             }
         } else {
-            val pFalta = paintTexto(9f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
+            val pFalta = paintTextoPdf(9f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
             c.drawText("Foto no disponible en este celular", marco.centerX(), marco.centerY(), pFalta)
         }
         y += altoTarjeta + 10f
@@ -720,13 +729,13 @@ private fun decodificarParaPdf(archivo: File): Bitmap? {
     )
 }
 
-private fun paintTexto(tamano: Float, color: Int, negrita: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+internal fun paintTextoPdf(tamano: Float, color: Int, negrita: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textSize = tamano
     this.color = color
     typeface = if (negrita) Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) else Typeface.SANS_SERIF
 }
 
-private fun truncar(texto: String, paint: Paint, anchoMaximo: Float): String {
+internal fun truncarTextoPdf(texto: String, paint: Paint, anchoMaximo: Float): String {
     if (anchoMaximo <= 0f || paint.measureText(texto) <= anchoMaximo) return texto
     val sufijo = "…"
     val limite = anchoMaximo - paint.measureText(sufijo)

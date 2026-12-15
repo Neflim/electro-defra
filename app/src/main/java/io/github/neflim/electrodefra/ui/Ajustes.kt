@@ -207,7 +207,7 @@ private fun FormularioTipo(vm: ElectroViewModel) {
 private fun TarjetaPrecios(vm: ElectroViewModel) {
     val c = colores
     val precios = vm.libro.precios
-    val catalogo = vm.libro.catalogoMateriales()
+    val catalogo = remember(vm.libro.tipos, vm.libro.obras, precios) { vm.libro.catalogoMateriales() }
     var diaTexto by remember(precios.diaTrabajo) {
         mutableStateOf(if (precios.diaTrabajo > 0L) precios.diaTrabajo.toString() else "")
     }
