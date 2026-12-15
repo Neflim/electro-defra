@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,15 +22,17 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.BuildConfig
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
 fun PantallaAjustes(vm: ElectroViewModel) {
-    val guardar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) vm.guardarCopia(uri)
+    val ambito = rememberCoroutineScope()
+    val guardar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) ambito.launch { vm.guardarCopia(uri) }
     }
     val restaurar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.restaurarCopia(uri)
+        if (uri != null) ambito.launch { vm.restaurarCopia(uri) }
     }
     Column(Modifier.fillMaxSize()) {
         Encabezado("Ajustes", alVolver = { vm.volver() })
@@ -81,14 +84,14 @@ fun PantallaAjustes(vm: ElectroViewModel) {
                 Tarjeta {
                     Titulo("Copia de seguridad")
                     Nota(
-                        "Los datos quedan solo en este celular. Guardá una copia de vez en cuando " +
-                            "(por ejemplo en Drive) para no perder las obras si cambiás de teléfono.",
+                        "Los datos quedan solo en este celular. Guardá una copia completa (.zip con obras, " +
+                            "fotos y fondos de plano) de vez en cuando, por ejemplo en Drive, para no perder nada si cambiás de teléfono.",
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Boton("Guardar copia", { guardar.launch("electro-defra-${LocalDate.now()}.json") })
-                        Boton("Restaurar", { restaurar.launch(arrayOf("application/json", "*/*")) })
+                        Boton("Guardar copia", { guardar.launch("electro-defra-${LocalDate.now()}.zip") })
+                        Boton("Restaurar", { restaurar.launch(arrayOf("application/zip", "application/json", "*/*")) })
                     }
-                    Nota("Restaurar reemplaza todo lo que hay por lo de la copia. Las fotos de fondo de los planos no se incluyen en la copia de seguridad.")
+                    Nota("Restaurar reemplaza todo por lo de la copia (guardando antes un respaldo). También acepta copias viejas en .json.")
                 }
             }
             item {

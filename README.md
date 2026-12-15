@@ -55,10 +55,10 @@
 
 ## Dónde están los datos
 
-En la carpeta privada de la app, en un archivo `datos.json` (y las fotos de fondo en `fondos/`).
-Antes del primer cambio de cada día se guarda una copia aparte. En **Ajustes → Copia de seguridad**
-podés guardar una copia (por ejemplo en Drive) y restaurarla en otro teléfono. La copia de seguridad
-en JSON no incluye las fotos de fondo.
+En la carpeta privada de la app: `datos.json`, los fondos de plano en `fondos/` y las fotos de los
+puntos en `fotos/`. Antes del primer cambio de cada día se guarda una copia aparte. En
+**Ajustes → Copia de seguridad** podés guardar una copia completa en `.zip` (obras, fotos y fondos,
+por ejemplo en Drive) y restaurarla en otro teléfono; también acepta copias viejas en `.json`.
 
 ## Compilar
 

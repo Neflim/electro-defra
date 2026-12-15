@@ -1,13 +1,18 @@
 package io.github.neflim.electrodefra.nucleo
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ObraTest {
     private val hoy = LocalDate.of(2026, 12, 14)
@@ -702,5 +707,73 @@ class ObraTest {
         val libro = libroDesdeJson(jsonV3)
         assertEquals(VERSION_DATOS, libro.version)
         assertTrue(libro.obras.single().puntos.single().fotos.isEmpty())
+    }
+
+    @Test
+    fun almacenExportaYRestauraZipCompletoConFotosYFondosYRespaldaLoAnterior() {
+        val origen = Files.createTempDirectory("electro-origen").toFile()
+        val destino = Files.createTempDirectory("electro-destino").toFile()
+        try {
+            val almacenOrigen = Almacen(origen)
+            var (l, obra, _) = conObra()
+            l = l.ponerFondo(obra, FondoPlano("$obra.jpg", 0.5, 1.0, 0.008))
+            l = l.agregarPunto(obra, toma, 1.0, 1.0)
+            val p = l.ultimoId
+            val foto1 = l.siguienteNombreFotoPunto(obra, p)
+            l = l.agregarFotoPunto(obra, p, foto1)
+            almacenOrigen.guardar(l)
+
+            val bytesFondo = byteArrayOf(1, 2, 3, 4, 5)
+            val bytesFoto = byteArrayOf(9, 8, 7, 6)
+            File(origen, "fondos").apply { mkdirs() }.let { File(it, "$obra.jpg").writeBytes(bytesFondo) }
+            File(origen, "fotos").apply { mkdirs() }.let { File(it, foto1).writeBytes(bytesFoto) }
+
+            val zipOut = ByteArrayOutputStream()
+            almacenOrigen.exportarZip(l, zipOut)
+
+            // El destino ya tenía otra obra vieja: debe quedar respaldada antes de pisar.
+            val almacenDestino = Almacen(destino)
+            almacenDestino.guardar(Libro().agregarObra("Obra previa", "", hoy))
+
+            val restaurado = almacenDestino.restaurar(ByteArrayInputStream(zipOut.toByteArray()))
+            assertEquals(l, restaurado)
+            assertArrayEquals(bytesFondo, File(destino, "fondos/$obra.jpg").readBytes())
+            assertArrayEquals(bytesFoto, File(destino, "fotos/$foto1").readBytes())
+            val respaldos = File(destino, "respaldos").listFiles()?.map { it.name }.orEmpty()
+            assertTrue(respaldos.any { it.startsWith("antes-de-restaurar-") && it.endsWith(".zip") })
+        } finally {
+            origen.deleteRecursively()
+            destino.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun almacenRestauraJsonViejoDesdeStreamYRechazaZipSinDatos() {
+        val carpeta = Files.createTempDirectory("electro-json").toFile()
+        try {
+            val almacen = Almacen(carpeta)
+            val (l, _, _) = conObra()
+            val restaurado = almacen.restaurar(ByteArrayInputStream(l.aJson().toByteArray(Charsets.UTF_8)))
+            assertEquals(l, restaurado)
+
+            // Un ZIP sin datos.json (y con ruta peligrosa) falla con Aviso y no borra lo que había.
+            val zipMalo = ByteArrayOutputStream()
+            ZipOutputStream(zipMalo).use { z ->
+                z.putNextEntry(ZipEntry("fotos/../escape.jpg"))
+                z.write(byteArrayOf(1, 2))
+                z.closeEntry()
+            }
+            var fallo = false
+            try {
+                almacen.restaurar(ByteArrayInputStream(zipMalo.toByteArray()))
+            } catch (_: Aviso) {
+                fallo = true
+            }
+            assertTrue(fallo)
+            assertEquals(l, almacen.cargar())
+            assertFalse(File(carpeta, "escape.jpg").exists())
+        } finally {
+            carpeta.deleteRecursively()
+        }
     }
 }

@@ -18,12 +18,13 @@ import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
-import io.github.neflim.electrodefra.nucleo.aJson
 import io.github.neflim.electrodefra.nucleo.leerLimite
 import io.github.neflim.electrodefra.nucleo.leerMetros
 import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import kotlin.math.max
 
@@ -692,23 +693,30 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Archivos ----
 
-    fun guardarCopia(uri: Uri) {
+    suspend fun guardarCopia(uri: Uri) {
+        val copiaLibro = libro
         try {
-            val salida = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
-                ?: return error("No se pudo abrir el archivo")
-            salida.use { it.write(libro.aJson().toByteArray()) }
-            mensaje = Mensaje("Copia guardada", false)
+            withContext(Dispatchers.IO) {
+                val salida = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                    ?: throw Aviso("No se pudo abrir el archivo")
+                salida.use { almacen.exportarZip(copiaLibro, it) }
+            }
+            mensaje = Mensaje("Copia completa guardada (.zip)", false)
+        } catch (e: Aviso) {
+            error(e.message.orEmpty())
         } catch (e: Exception) {
             error("No se pudo guardar el archivo: ${e.message}")
         }
     }
 
-    fun restaurarCopia(uri: Uri) {
+    suspend fun restaurarCopia(uri: Uri) {
         try {
-            val entrada = getApplication<Application>().contentResolver.openInputStream(uri)
-                ?: return error("No se pudo abrir el archivo")
-            val texto = entrada.use { it.readBytes().decodeToString() }.removePrefix("﻿")
-            libro = almacen.restaurar(texto)
+            val restaurado = withContext(Dispatchers.IO) {
+                val entrada = getApplication<Application>().contentResolver.openInputStream(uri)
+                    ?: throw Aviso("No se pudo abrir el archivo")
+                entrada.use { almacen.restaurar(it) }
+            }
+            libro = restaurado
             errorDeCarga = null
             obraId = null
             seleccion = null

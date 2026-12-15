@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Pantalla
 import io.github.neflim.electrodefra.Pestana
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** El esqueleto de las pantallas de lista: una columna que se desplaza. */
 @Composable
@@ -142,8 +144,9 @@ fun Encabezado(
 
 @Composable
 private fun SinDatos(vm: ElectroViewModel, error: String) {
+    val ambito = rememberCoroutineScope()
     val elegir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.restaurarCopia(uri)
+        if (uri != null) ambito.launch { vm.restaurarCopia(uri) }
     }
     Column(
         Modifier.fillMaxSize().padding(24.dp),
