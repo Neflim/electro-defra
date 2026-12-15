@@ -524,4 +524,40 @@ class ObraTest {
         assertEquals(LADO_MINIMO, muyChico.ancho, 0.0001)
         assertNull(muyChico.guiaX)
     }
+
+    @Test
+    fun redimensionarDesdeLasCuatroEsquinasFijaLaOpuestaYNoArrastraPuntos() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 3.0, 3.0, 4.0, 4.0) // 1..5 x 1..5
+        val amb = l.ultimoId
+        l = l.agregarPunto(obra, toma, 3.0, 3.0)
+        val punto = l.ultimoId
+        val o = l.obra(obra)!!
+
+        // Esquina arriba-izquierda: borde derecho (5) e inferior (5) quedan quietos.
+        val arrIzq = o.engancharAlRedimensionar(amb, 0.0, 0.5, 5.0, 5.0, mueveIzq = true, mueveArr = true, tolerancia = 0.0)
+        assertEquals(0.0, arrIzq.x, 0.0)
+        assertEquals(0.5, arrIzq.y, 0.0)
+        assertEquals(5.0, arrIzq.x + arrIzq.ancho, 0.0)
+        assertEquals(5.0, arrIzq.y + arrIzq.alto, 0.0)
+
+        // Esquina arriba-derecha: izquierda (1) y abajo (5) quedan quietos.
+        val arrDer = o.engancharAlRedimensionar(amb, 1.0, 0.0, 6.0, 5.0, mueveIzq = false, mueveArr = true, tolerancia = 0.0)
+        assertEquals(1.0, arrDer.x, 0.0)
+        assertEquals(0.0, arrDer.y, 0.0)
+        assertEquals(5.0, arrDer.ancho, 0.0)
+        assertEquals(5.0, arrDer.alto, 0.0)
+
+        // Esquina abajo-izquierda: derecha (5) y arriba (1) quedan quietos.
+        val abaIzq = o.engancharAlRedimensionar(amb, 2.0, 1.0, 5.0, 6.5, mueveIzq = true, mueveArr = false, tolerancia = 0.0)
+        assertEquals(2.0, abaIzq.x, 0.0)
+        assertEquals(1.0, abaIzq.y, 0.0)
+        assertEquals(3.0, abaIzq.ancho, 0.0)
+        assertEquals(5.5, abaIzq.alto, 0.0)
+
+        // Al aplicar redimensionado desde arriba-izquierda (cambian x, y, ancho, alto), el punto queda quieto.
+        val lNuevo = l.moverAmbiente(obra, amb, arrIzq.x, arrIzq.y, arrIzq.ancho, arrIzq.alto, redondearMedidas = false)
+        assertEquals(3.0, lNuevo.obra(obra)!!.punto(punto)!!.x, 0.0)
+        assertEquals(3.0, lNuevo.obra(obra)!!.punto(punto)!!.y, 0.0)
+    }
 }

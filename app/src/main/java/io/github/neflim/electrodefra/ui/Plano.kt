@@ -157,10 +157,13 @@ private sealed interface Arrastre {
     data class DePunto(val id: Long, val x: Double, val y: Double) : Arrastre
 }
 
+/** Cuál de las 4 esquinas de un ambiente se está arrastrando para cambiar su tamaño. */
+private enum class Esquina { ArribaIzquierda, ArribaDerecha, AbajoIzquierda, AbajoDerecha }
+
 /** Qué se agarró al apoyar el dedo. */
 private sealed interface Agarre {
     data object Fondo : Agarre
-    data class Esquina(val a: Ambiente) : Agarre
+    data class Tirador(val a: Ambiente, val esquina: Esquina) : Agarre
     data class MoverAmbiente(val a: Ambiente, val puntos: Set<Long>, val ambientes: Set<Long>) : Agarre
     data class MoverPunto(val p: Punto) : Agarre
 }
@@ -191,8 +194,21 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         when (val s = seleccionActual) {
             is Seleccion.DeAmbiente -> {
                 val a = o.ambiente(s.id) ?: return Agarre.Fondo
-                val esquina = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
-                if ((esquina - pos).getDistance() < 30 * densidad) return Agarre.Esquina(a)
+                val arribaIzq = vista.aPantalla(a.x, a.y)
+                val abajoDer = vista.aPantalla(a.x + a.ancho, a.y + a.alto)
+                val radioEsquina = min(26 * densidad, min(abajoDer.x - arribaIzq.x, abajoDer.y - arribaIzq.y) * 0.38f)
+                    .coerceAtLeast(14 * densidad)
+                val esquinas = listOf(
+                    Esquina.ArribaIzquierda to arribaIzq,
+                    Esquina.ArribaDerecha to Offset(abajoDer.x, arribaIzq.y),
+                    Esquina.AbajoIzquierda to Offset(arribaIzq.x, abajoDer.y),
+                    Esquina.AbajoDerecha to abajoDer,
+                )
+                val tocada = esquinas
+                    .map { it.first to (it.second - pos).getDistance() }
+                    .filter { it.second < radioEsquina }
+                    .minByOrNull { it.second }?.first
+                if (tocada != null) return Agarre.Tirador(a, tocada)
                 if (a.contiene(vista.aMetrosX(pos.x), vista.aMetrosY(pos.y))) {
                     val (puntos, ambientes) = o.contenidoDe(a)
                     return Agarre.MoverAmbiente(a, puntos, ambientes)
@@ -213,17 +229,16 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         val tolerancia = (12 * densidad / vista.escala).toDouble()
         return when (agarre) {
             Agarre.Fondo -> null
-            is Agarre.Esquina -> {
+            is Agarre.Tirador -> {
                 val a = agarre.a
+                val mueveIzq = agarre.esquina == Esquina.ArribaIzquierda || agarre.esquina == Esquina.AbajoIzquierda
+                val mueveArr = agarre.esquina == Esquina.ArribaIzquierda || agarre.esquina == Esquina.ArribaDerecha
+                val izq = if (mueveIzq) a.x + dx else a.x
+                val arr = if (mueveArr) a.y + dy else a.y
+                val der = if (mueveIzq) a.x + a.ancho else a.x + a.ancho + dx
+                val aba = if (mueveArr) a.y + a.alto else a.y + a.alto + dy
                 val res = obraActual.engancharAlRedimensionar(
-                    a.id,
-                    a.x,
-                    a.y,
-                    a.x + a.ancho + dx,
-                    a.y + a.alto + dy,
-                    mueveIzq = false,
-                    mueveArr = false,
-                    tolerancia = tolerancia,
+                    a.id, izq, arr, der, aba, mueveIzq, mueveArr, tolerancia,
                 )
                 Arrastre.DeAmbiente(
                     a.id, res.x, res.y, res.ancho, res.alto,
@@ -470,12 +485,20 @@ private fun DrawScope.dibujarPlano(
             }
         }
         if (elegido) {
-            // Las medidas sobre los lados, y la esquina para agrandar.
-            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 12 * density), c)
-            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 6 * density, (arriba.y + abajo.y) / 2), c, alinearIzquierda = true)
-            drawCircle(c.planoFondo, 12 * density, abajo)
-            drawCircle(c.acento, 9 * density, abajo)
-            drawCircle(c.sobreAcento, 3 * density, abajo)
+            // Las medidas sobre los lados, y las 4 esquinas para cambiar el tamaño.
+            etiqueta(medidor, metros(a.ancho), Offset((arriba.x + abajo.x) / 2, arriba.y - 14 * density), c)
+            etiqueta(medidor, metros(a.alto), Offset(abajo.x + 12 * density, (arriba.y + abajo.y) / 2), c, alinearIzquierda = true)
+            val esquinas = listOf(
+                arriba,
+                Offset(abajo.x, arriba.y),
+                Offset(arriba.x, abajo.y),
+                abajo,
+            )
+            for (esquina in esquinas) {
+                drawCircle(c.planoFondo, 10.5f * density, esquina)
+                drawCircle(c.acento, 8f * density, esquina)
+                drawCircle(c.sobreAcento, 2.5f * density, esquina)
+            }
         }
     }
 

@@ -311,7 +311,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     /** Un ambiente nuevo en el centro de lo que se está viendo, ya elegido para acomodarlo. */
     fun agregarAmbiente(cx: Double, cy: Double) {
         val id = obraId ?: return
-        if (modificar(registrarHistorial = true) { l -> l.agregarAmbiente(id, cx, cy) to "Arrastralo para moverlo, y la esquina para cambiar el tamaño" }) {
+        if (modificar(registrarHistorial = true) { l -> l.agregarAmbiente(id, cx, cy) to "Arrastralo para moverlo, y cualquiera de las esquinas para cambiar el tamaño" }) {
             modo = Modo.Elegir
             seleccion = Seleccion.DeAmbiente(libro.ultimoId)
         }
