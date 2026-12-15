@@ -1,11 +1,18 @@
 package io.github.neflim.electrodefra.ui
 
 import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,8 +22,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
@@ -37,8 +48,10 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val tipos = vm.libro.tipos
     val resumen = obra.resumenPorAmbiente()
     val totalFotos = obra.puntos.sumOf { it.fotos.size }
+    val todosDestacados = obra.puntosConNotaOFoto(tipos)
     var incluirFotos by remember(obra.id) { mutableStateOf(true) }
     var exportandoPdf by remember { mutableStateOf(false) }
+    var busqueda by remember(obra.id) { mutableStateOf("") }
 
     Pagina {
         item {
@@ -107,6 +120,82 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
                 }
                 val superficie = obra.ambientes.sumOf { it.superficie }
                 if (superficie > 0) Nota("Superficie dibujada: ${"%.1f".format(superficie).replace('.', ',')} m²")
+            }
+        }
+        if (todosDestacados.isNotEmpty()) {
+            item {
+                val c = colores
+                val filtrados = obra.puntosConNotaOFoto(tipos, busqueda)
+                Tarjeta {
+                    Titulo("Puntos con nota o foto (${todosDestacados.size})")
+                    Campo(
+                        busqueda,
+                        { busqueda = it },
+                        "Buscar por nota, ambiente o tipo…",
+                        "buscar-puntos",
+                        Modifier.fillMaxWidth(),
+                        alFinal = if (busqueda.isNotEmpty()) {
+                            { BotonIcono(Iconos.Cerrar, "Limpiar búsqueda", { busqueda = "" }, c.gris) }
+                        } else {
+                            null
+                        },
+                    )
+                    if (filtrados.isEmpty()) {
+                        Nota("Ningún punto coincide con «${busqueda.trim()}».")
+                    } else {
+                        for (p in filtrados) {
+                            val tipo = vm.libro.tipo(p.tipo)
+                            val amb = obra.ambienteEn(p.x, p.y)?.nombre ?: "Fuera de los ambientes"
+                            val circ = obra.circuito(obra.circuitoDe(p))?.nombre
+                            val forma = RoundedCornerShape(12.dp)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(forma)
+                                    .background(c.superficie)
+                                    .border(1.dp, c.borde, forma)
+                                    .clickable { vm.irAlPunto(p.id) }
+                                    .testTag("punto-resumen-${p.id}")
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (tipo != null) Marca(tipo.letra, color(tipo.color), 26)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        p.nota.ifBlank { tipo?.nombre ?: "Punto" },
+                                        color = c.texto,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val detalleUbicacion = buildList {
+                                        if (p.nota.isNotBlank() && tipo != null) add(tipo.nombre)
+                                        add(amb)
+                                        if (circ != null) add(circ)
+                                    }.joinToString(" · ")
+                                    Nota(detalleUbicacion)
+                                }
+                                if (p.fotos.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Iconos.Camara, null, Modifier.size(15.dp), tint = c.acento)
+                                        Text(
+                                            p.fotos.size.toString(),
+                                            color = c.acento,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         if (resumen.isEmpty()) {

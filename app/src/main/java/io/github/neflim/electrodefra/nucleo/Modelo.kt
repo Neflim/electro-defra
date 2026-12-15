@@ -1,5 +1,6 @@
 package io.github.neflim.electrodefra.nucleo
 
+import java.text.Normalizer
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -253,6 +254,30 @@ data class Obra(
 
     /** Totales de toda la obra por tipo. */
     fun totales(): Map<Long, Int> = puntos.groupingBy { it.tipo }.eachCount()
+
+    /**
+     * Puntos que tienen nota o alguna foto, ordenados por ambiente.
+     * Si [consulta] no está vacía, filtra por nota, ambiente, tipo o circuito (sin importar tildes).
+     */
+    fun puntosConNotaOFoto(tipos: List<TipoPunto>, consulta: String = ""): List<Punto> {
+        val ordenAmbiente = ambientes.mapIndexed { idx, a -> a.id to idx }.toMap()
+        val tiposPorId = tipos.associateBy { it.id }
+        val q = normalizarBusqueda(consulta)
+        return puntos
+            .filter { it.nota.isNotBlank() || it.fotos.isNotEmpty() }
+            .filter { p ->
+                if (q.isEmpty()) {
+                    true
+                } else {
+                    val amb = ambienteEn(p.x, p.y)?.nombre ?: "Fuera de los ambientes"
+                    val tipo = tiposPorId[p.tipo]
+                    val circ = circuito(circuitoDe(p))?.nombre.orEmpty()
+                    val texto = "${p.nota} $amb ${tipo?.nombre.orEmpty()} ${tipo?.letra.orEmpty()} $circ"
+                    normalizarBusqueda(texto).contains(q)
+                }
+            }
+            .sortedBy { p -> ambienteEn(p.x, p.y)?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE }
+    }
 }
 
 /**
@@ -643,6 +668,11 @@ fun leerMetros(texto: String, cual: String): Double {
 /** `"15"` → 15. */
 fun leerLimite(texto: String): Int =
     texto.trim().toIntOrNull() ?: throw Aviso("Escribí el límite de bocas en números")
+
+private fun normalizarBusqueda(texto: String): String =
+    Normalizer.normalize(texto.trim(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        .lowercase()
 
 private val SUFIJO_COPIA = Regex("""\s+\(\d+\)$""")
 

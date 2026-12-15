@@ -808,4 +808,38 @@ class ObraTest {
         assertEquals(listOf(1, 1, 2, 1), lista.map { it.numero })
         assertEquals(listOf(1, 2, 2, 1), lista.map { it.totalDelPunto })
     }
+
+    @Test
+    fun puntosConNotaOFotoFiltraYOrdenaPorAmbiente() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5) // Cocina: 0..3
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarAmbiente(obra, 6.5, 1.5) // Baño: 5..8
+        val bano = l.ultimoId
+        l = l.cambiarAmbiente(obra, bano, "Baño", 3.0, 3.0, null)
+
+        // Punto sin nota ni foto: no debe aparecer.
+        l = l.agregarPunto(obra, luz, 1.0, 1.0)
+        // Punto en Baño solo con foto.
+        l = l.agregarPunto(obra, luz, 6.0, 1.0)
+        val pBano = l.ultimoId
+        l = l.agregarFotoPunto(obra, pBano, "$pBano-1.jpg")
+        // Punto en Cocina con nota.
+        l = l.agregarPunto(obra, toma, 2.0, 2.0)
+        val pCocina = l.ultimoId
+        l = l.cambiarPunto(obra, pCocina, toma, null, "heladera con línea aparte")
+
+        val o = l.obra(obra)!!
+        // Sin consulta: aparecen en el orden de ambientes (Cocina primero, Baño después).
+        assertEquals(listOf(pCocina, pBano), o.puntosConNotaOFoto(l.tipos).map { it.id })
+        // Búsqueda por nota sin tildes ni mayúsculas.
+        assertEquals(listOf(pCocina), o.puntosConNotaOFoto(l.tipos, "LINEA").map { it.id })
+        // Búsqueda por nombre de ambiente sin tilde («bano» encuentra «Baño»).
+        assertEquals(listOf(pBano), o.puntosConNotaOFoto(l.tipos, "bano").map { it.id })
+        // Búsqueda por tipo.
+        assertEquals(listOf(pBano), o.puntosConNotaOFoto(l.tipos, "luz").map { it.id })
+        // Sin coincidencias.
+        assertTrue(o.puntosConNotaOFoto(l.tipos, "pileta").isEmpty())
+    }
 }

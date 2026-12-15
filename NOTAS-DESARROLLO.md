@@ -60,6 +60,22 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `ElectroViewModel.kt`, `ui/Plano.kt`, `ui/Iconos.kt`, `ui/Ajustes.kt`: botón **Foto de fondo** arriba a la derecha del plano, dibujo debajo de la grilla con zoom/pan sincronizado, `PanelFondo` (mostrar/ocultar, opacidad con `Slider`, calibrar escala, mover foto, cambiar foto, quitar con confirmación), `PanelCalibracion` paso a paso (puntos A y B + metros reales) y aviso en Ajustes aclarando que la copia JSON no incluye las fotos.
 - **Pruebas y docs:** pruebas en `ObraTest.kt` para enganche, 4 esquinas, calibración de foto y JSON v2/v3; `README.md` actualizado.
 
+### Tanda 3: fotos por punto y copia de seguridad completa
+- **Fotos por punto (`e2f59a3`):**
+  - `nucleo/Modelo.kt` y `nucleo/Json.kt`: `VERSION_DATOS = 4`, `Punto.fotos: List<String>` con `agregarFotoPunto`, `borrarFotoPunto` y `siguienteNombreFotoPunto` (`<puntoId>-<n>.jpg`). Lectura retrocompatible de v1, v2 y v3; `duplicarAmbiente` deja la copia sin las fotos del punto original.
+  - `Fondos.kt` y `res/xml/rutas_archivos.xml`: `importarFotoPunto` (EXIF + achicado a máx. 1600 px en `filesDir/fotos/`), `crearDestinoCamara` con `cache-path` `camara/` para `ActivityResultContracts.TakePicture` sin requerir permiso runtime `CAMERA`, y borrado de archivos al quitar foto, punto u obra.
+  - `ElectroViewModel.kt`, `ui/Plano.kt`, `ui/App.kt`, `ui/Iconos.kt`: botones **Sacar foto** y **Galería** en `PanelPunto`, fila de miniaturas (`maxLado = 256`), `VisorFoto` a pantalla completa con zoom de dos dedos (1x..5x) y borrado con confirmación en `Borrable(Tipo.FotoPunto, puntoId, archivo)`. La captura temporal de cámara vive en el ViewModel para sobrevivir a rotaciones.
+- **Copia de seguridad completa en `.zip` (`e9536a3`):**
+  - `nucleo/Almacen.kt`: `exportarZip` (`datos.json`, `fondos/` y `fotos/`) y `restaurar(InputStream)` con autodetección por magic bytes (`PK` vs JSON viejo), validación previa + protección anti Zip-Slip (`nombreSeguro`), y respaldo previo completo en `respaldos/antes-de-restaurar-*.zip`.
+  - `ElectroViewModel.kt`, `ui/Ajustes.kt`, `ui/App.kt`: exportación/restauración en `Dispatchers.IO`, selector `.zip` al guardar y `.zip`/`.json` al restaurar.
+- **Fotos en el PDF:**
+  - `nucleo/Texto.kt`: `FotoParaPdf` y `Obra.fotosParaPdf()` ordenadas por ambiente.
+  - `ui/PdfPlano.kt` y `ui/Resumen.kt`: interruptor **Incluir fotos de los puntos** (cuando la obra tiene fotos), generación del PDF en `Dispatchers.IO` y páginas A4 al final (2 tarjetas por hoja con marca del tipo, ambiente, circuito, nota e imagen escalada reciclando cada `Bitmap`).
+- **Buscar puntos con nota o foto:**
+  - `nucleo/Modelo.kt`: `Obra.puntosConNotaOFoto(tipos, consulta)` con búsqueda sin tildes por nota, ambiente, tipo o circuito, ordenada por ambiente.
+  - `ElectroViewModel.kt`, `ui/Resumen.kt`, `ui/Plano.kt`: tarjeta buscable en Resumen; al tocar un punto llama `vm.irAlPunto(id)` y `Vista.centrarEn` centra el punto arriba del `PanelPunto` con zoom cómodo.
+- **Pruebas y docs:** pruebas en `ObraTest.kt` para fotos por punto, duplicado sin fotos, JSON v3/v4, ZIP ida y vuelta + respaldo previo + rechazo de ZIP malicioso, orden de fotos en PDF y búsqueda de puntos; `README.md` actualizado.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -72,6 +88,8 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Códigos explícitos de `EstadoObra` en JSON:** guardar `"relevada"`, `"presupuestada"`, `"en_curso"`, `"terminada"` en vez de `enum.name` evita romper datos guardados si algún día se renombra un valor del enum. Compartir `VERSION_DATOS` entre `Modelo.kt` y `Json.kt` mantiene sincronizada la versión por defecto de `Libro` con la que devuelve `libroDesdeJson`.
 - **Tema visual guardado en `SharedPreferences` (no en `datos.json`):** el modo oscuro/claro es una preferencia de cada teléfono (como el brillo) y no un dato de obra; guardarlo en `SharedPreferences` evita subir innecesariamente `VERSION_DATOS` y evita que restaurar una copia pise la preferencia visual del otro celular. Arranque por defecto en `Automático` (sigue el sistema).
 - **Foto de fondo en `filesDir/fondos/<obraId>.jpg` y orientación EXIF nativa:** se usa `android.media.ExifInterface` del SDK (sin librerías externas) para que fotos tomadas con la cámara no queden giradas 90°, y `versionFondo` en el ViewModel fuerza la recarga del `ImageBitmap` al reemplazar la foto con el mismo nombre de archivo. La foto queda fuera del PDF exportado (solo sirve para calcar) y `opacidad`/`visible` viven en memoria del ViewModel para mantener liviano el JSON (solo archivo, posición y escala). Quitar la foto limpia el archivo físico y no entra en `Historial` para evitar deshacer hacia un archivo borrado.
+- **Fotos por punto con `TakePicture` sin permiso `CAMERA`:** al delegar la foto a la app de cámara del sistema vía `FileProvider` (`cacheDir/camara/`), no hace falta declarar ni pedir permiso runtime `CAMERA`. Guardar el archivo temporal en el ViewModel evita perder la captura si la cámara rota la pantalla. Al borrar una foto o un punto con fotos no se apila el paso en `Historial` para que deshacer nunca apunte a un `.jpg` borrado.
+- **Copia `.zip` detectada por contenido y con respaldo previo completo:** `Almacen.restaurar(InputStream)` lee los primeros bytes (`PK`) en vez de confiar en extensión o MIME (que Drive/WhatsApp pueden cambiar), extrae en carpeta temporal validando `datos.json` antes de tocar los archivos reales y guarda un `antes-de-restaurar-*.zip` completo antes de pisar.
 
 ---
 
@@ -84,7 +102,6 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 ### Pendiente para etapas futuras (no tocado en esta tanda)
 - Materiales automáticos y presupuesto (espera definición del electricista).
 - Tipo de circuito (luces/tomas/especial), vista de tablero y avisos reglamentarios por ambiente.
-- Fotos adjuntas por punto.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).

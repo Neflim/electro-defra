@@ -164,6 +164,18 @@ class Vista {
         )
     }
 
+    /** Centra la vista en `(x, y)` arriba del panel inferior, acercando si estaba muy lejos. */
+    fun centrarEn(x: Double, y: Double, tamano: IntSize, densidad: Float) {
+        if (tamano.width <= 0 || tamano.height <= 0) return
+        val escalaMinima = 55f * densidad
+        if (escala < escalaMinima) escala = escalaMinima.coerceAtMost(ESCALA_MAX * densidad)
+        val centroY = ((tamano.height - 280f * densidad).coerceAtLeast(tamano.height * 0.35f)) / 2f
+        desplazamiento = Offset(
+            tamano.width / 2f - (x * escala).toFloat(),
+            centroY - (y * escala).toFloat(),
+        )
+    }
+
     companion object {
         /** En dp por metro. */
         const val ESCALA_MIN = 6f
@@ -253,10 +265,17 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val moverFondoActual by rememberUpdatedState(vm.panelFondoAbierto && vm.moverFondoActivo)
 
     LaunchedEffect(tamano, obra.id) {
-        if (tamano != IntSize.Zero && vista.escala == 0f) {
+        if (tamano != IntSize.Zero && vista.escala == 0f && vm.puntoACentrar == null) {
             val px = bitmapFondo?.let { IntSize(it.width, it.height) }
             vista.encuadrar(obra, tamano, densidad, px)
         }
+    }
+
+    LaunchedEffect(tamano, vm.puntoACentrar, obra.id) {
+        val id = vm.puntoACentrar ?: return@LaunchedEffect
+        if (tamano == IntSize.Zero) return@LaunchedEffect
+        obra.punto(id)?.let { vista.centrarEn(it.x, it.y, tamano, densidad) }
+        vm.puntoCentrado()
     }
 
     val estados = obra.estados(vm.libro.tipos)

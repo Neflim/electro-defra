@@ -150,6 +150,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     var modo by mutableStateOf<Modo>(Modo.Elegir)
     var seleccion by mutableStateOf<Seleccion?>(null)
+    /** Punto pendiente de centrar al saltar al plano desde Resumen. */
+    var puntoACentrar by mutableStateOf<Long?>(null)
+        private set
 
     /** Controles locales de la foto de fondo en el plano. */
     var panelFondoAbierto by mutableStateOf(false)
@@ -269,7 +272,26 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         moverFondoActivo = false
         calibracion = null
         fotoAbierta = null
+        puntoACentrar = null
         ir(Pantalla.Obra)
+    }
+
+    /** Salta al plano dejando [puntoId] elegido y centrado en pantalla. */
+    fun irAlPunto(puntoId: Long) {
+        if (obra?.punto(puntoId) == null) return
+        pestana = Pestana.Plano
+        modo = Modo.Elegir
+        seleccion = Seleccion.DePunto(puntoId)
+        puntoACentrar = puntoId
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        calibracion = null
+        fotoAbierta = null
+        aConfirmar = null
+    }
+
+    fun puntoCentrado() {
+        puntoACentrar = null
     }
 
     fun irA(p: Pestana) {
@@ -726,6 +748,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             moverFondoActivo = false
             calibracion = null
             fotoAbierta = null
+            puntoACentrar = null
             versionFondo++
             historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)
