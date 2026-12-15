@@ -307,14 +307,23 @@ data class Libro(
     /**
      * Lo que se cambia arrastrando en el plano: lugar y tamaño. Si se mueve
      * (sin cambiar el tamaño), se lleva lo que tiene adentro.
+     * Con [redondearMedidas] en `false` respeta coordenadas exactas ya enganchadas a otro borde.
      */
-    fun moverAmbiente(obraId: Long, id: Long, x: Double, y: Double, ancho: Double, alto: Double): Libro = conObra(obraId) { o ->
+    fun moverAmbiente(
+        obraId: Long,
+        id: Long,
+        x: Double,
+        y: Double,
+        ancho: Double,
+        alto: Double,
+        redondearMedidas: Boolean = true,
+    ): Libro = conObra(obraId) { o ->
         val a = o.ambiente(id) ?: throw Aviso("Ese ambiente ya no existe")
         val nuevo = a.copy(
-            x = redondear(x),
-            y = redondear(y),
-            ancho = redondear(ancho).coerceIn(LADO_MINIMO, LADO_MAXIMO),
-            alto = redondear(alto).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+            x = if (redondearMedidas) redondear(x) else x,
+            y = if (redondearMedidas) redondear(y) else y,
+            ancho = (if (redondearMedidas) redondear(ancho) else ancho).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+            alto = (if (redondearMedidas) redondear(alto) else alto).coerceIn(LADO_MINIMO, LADO_MAXIMO),
         )
         val dx = nuevo.x - a.x
         val dy = nuevo.y - a.y

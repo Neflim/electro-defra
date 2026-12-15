@@ -317,9 +317,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun moverAmbiente(ambiente: Long, x: Double, y: Double, ancho: Double, alto: Double) {
+    fun moverAmbiente(ambiente: Long, x: Double, y: Double, ancho: Double, alto: Double, redondearMedidas: Boolean = true) {
         val id = obraId ?: return
-        modificar(registrarHistorial = true) { l -> l.moverAmbiente(id, ambiente, x, y, ancho, alto) to null }
+        modificar(registrarHistorial = true) { l -> l.moverAmbiente(id, ambiente, x, y, ancho, alto, redondearMedidas) to null }
     }
 
     /** Lo que se escribe en el panel del ambiente. */

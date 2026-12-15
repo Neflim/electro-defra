@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,11 +67,11 @@ import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Modo
 import io.github.neflim.electrodefra.Seleccion
 import io.github.neflim.electrodefra.nucleo.Ambiente
-import io.github.neflim.electrodefra.nucleo.LADO_MAXIMO
-import io.github.neflim.electrodefra.nucleo.LADO_MINIMO
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.Punto
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.engancharAlMover
+import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.redondear
 import kotlin.math.floor
@@ -149,6 +150,8 @@ private sealed interface Arrastre {
         val dy: Double,
         val puntos: Set<Long>,
         val ambientes: Set<Long>,
+        val guiaX: Double? = null,
+        val guiaY: Double? = null,
     ) : Arrastre
 
     data class DePunto(val id: Long, val x: Double, val y: Double) : Arrastre
@@ -207,22 +210,43 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     fun mover(agarre: Agarre, total: Offset): Arrastre? {
         val dx = (total.x / vista.escala).toDouble()
         val dy = (total.y / vista.escala).toDouble()
+        val tolerancia = (12 * densidad / vista.escala).toDouble()
         return when (agarre) {
             Agarre.Fondo -> null
             is Agarre.Esquina -> {
                 val a = agarre.a
+                val res = obraActual.engancharAlRedimensionar(
+                    a.id,
+                    a.x,
+                    a.y,
+                    a.x + a.ancho + dx,
+                    a.y + a.alto + dy,
+                    mueveIzq = false,
+                    mueveArr = false,
+                    tolerancia = tolerancia,
+                )
                 Arrastre.DeAmbiente(
-                    a.id, a.x, a.y,
-                    redondear(a.ancho + dx).coerceIn(LADO_MINIMO, LADO_MAXIMO),
-                    redondear(a.alto + dy).coerceIn(LADO_MINIMO, LADO_MAXIMO),
+                    a.id, res.x, res.y, res.ancho, res.alto,
                     0.0, 0.0, emptySet(), emptySet(),
+                    res.guiaX, res.guiaY,
                 )
             }
             is Agarre.MoverAmbiente -> {
                 val a = agarre.a
-                val nx = redondear(a.x + dx)
-                val ny = redondear(a.y + dy)
-                Arrastre.DeAmbiente(a.id, nx, ny, a.ancho, a.alto, nx - a.x, ny - a.y, agarre.puntos, agarre.ambientes)
+                val res = obraActual.engancharAlMover(
+                    a.id,
+                    a.x + dx,
+                    a.y + dy,
+                    a.ancho,
+                    a.alto,
+                    tolerancia = tolerancia,
+                    ignorar = agarre.ambientes,
+                )
+                Arrastre.DeAmbiente(
+                    a.id, res.x, res.y, res.ancho, res.alto,
+                    res.x - a.x, res.y - a.y, agarre.puntos, agarre.ambientes,
+                    res.guiaX, res.guiaY,
+                )
             }
             is Agarre.MoverPunto -> Arrastre.DePunto(agarre.p.id, agarre.p.x + dx, agarre.p.y + dy)
         }
@@ -286,7 +310,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                             !movio -> alTocar(inicio)
                             else -> {
                                 when (val a = arrastre) {
-                                    is Arrastre.DeAmbiente -> vm.moverAmbiente(a.id, a.x, a.y, a.ancho, a.alto)
+                                    is Arrastre.DeAmbiente -> vm.moverAmbiente(a.id, a.x, a.y, a.ancho, a.alto, redondearMedidas = false)
                                     is Arrastre.DePunto -> vm.moverPunto(a.id, a.x, a.y)
                                     null -> Unit
                                 }
@@ -452,6 +476,19 @@ private fun DrawScope.dibujarPlano(
             drawCircle(c.planoFondo, 12 * density, abajo)
             drawCircle(c.acento, 9 * density, abajo)
             drawCircle(c.sobreAcento, 3 * density, abajo)
+        }
+    }
+
+    // Guías de enganche magnético mientras se arrastra un ambiente.
+    if (arrastreAmbiente != null) {
+        val guiaTrazo = PathEffect.dashPathEffect(floatArrayOf(6 * density, 4 * density))
+        arrastreAmbiente.guiaX?.let { gx ->
+            val px = vista.aPantalla(gx, 0.0).x
+            drawLine(c.aviso, Offset(px, 0f), Offset(px, size.height), 1.5f * density, pathEffect = guiaTrazo)
+        }
+        arrastreAmbiente.guiaY?.let { gy ->
+            val py = vista.aPantalla(0.0, gy).y
+            drawLine(c.aviso, Offset(0f, py), Offset(size.width, py), 1.5f * density, pathEffect = guiaTrazo)
         }
     }
 

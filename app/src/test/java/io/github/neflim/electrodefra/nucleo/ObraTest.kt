@@ -447,4 +447,81 @@ class ObraTest {
         assertEquals("", o.cliente)
         assertEquals("", o.telefono)
     }
+
+    @Test
+    fun engancharAlMoverPegaBordesYRespetaTolerancia() {
+        var (l, obra, _) = conObra()
+        // Cocina con ancho exacto 3,10 m (editado a mano, no múltiplo de 25 cm): x = 0..3.10, y = 0..3.0.
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 3.10, 3.0, null)
+        // Living de 2x2 para mover cerca de Cocina.
+        l = l.agregarAmbiente(obra, 6.0, 6.0, 2.0, 2.0)
+        val living = l.ultimoId
+        val o = l.obra(obra)!!
+
+        // Borde izquierdo de Living cerca del derecho de Cocina (3.10) y arriba cerca de 0.0.
+        val pegado = o.engancharAlMover(living, 3.22, 0.08, 2.0, 2.0, tolerancia = 0.2)
+        assertEquals(3.10, pegado.x, 0.0001)
+        assertEquals(0.0, pegado.y, 0.0001)
+        assertEquals(3.10, pegado.guiaX!!, 0.0001)
+        assertEquals(0.0, pegado.guiaY!!, 0.0001)
+
+        // Borde derecho de Living (x + 2 = 0.12) cerca del izquierdo de Cocina (0.0).
+        val pegadoDer = o.engancharAlMover(living, -1.88, 5.12, 2.0, 2.0, tolerancia = 0.2)
+        assertEquals(-2.0, pegadoDer.x, 0.0001)
+        assertEquals(0.0, pegadoDer.guiaX!!, 0.0001)
+        // En Y está lejos (5.12): redondea de a 25 cm sin guía.
+        assertEquals(5.0, pegadoDer.y, 0.0001)
+        assertNull(pegadoDer.guiaY)
+
+        // Guardar con redondearMedidas = false conserva exactamente 3,10 m.
+        val lPegado = l.moverAmbiente(obra, living, pegado.x, pegado.y, pegado.ancho, pegado.alto, redondearMedidas = false)
+        assertEquals(3.10, lPegado.obra(obra)!!.ambiente(living)!!.x, 0.0001)
+    }
+
+    @Test
+    fun engancharAlMoverIgnoraSubambientesArrastrados() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 3.0, 3.0, 6.0, 6.0) // Sector: 0..6
+        val sector = l.ultimoId
+        l = l.agregarAmbiente(obra, 1.0, 1.0, 2.0, 2.0) // Cocina adentro: 0..2
+        val cocina = l.ultimoId
+        val o = l.obra(obra)!!
+        val (_, ambientesAdentro) = o.contenidoDe(o.ambiente(sector)!!)
+        assertTrue(cocina in ambientesAdentro)
+
+        // Al mover Sector ignorando Cocina, no se engancha con la propia Cocina.
+        val res = o.engancharAlMover(sector, 0.1, 0.1, 6.0, 6.0, tolerancia = 0.3, ignorar = ambientesAdentro)
+        assertNull(res.guiaX)
+        assertNull(res.guiaY)
+        assertEquals(0.0, res.x, 0.0)
+    }
+
+    @Test
+    fun engancharAlRedimensionarPegaCualquierEsquinaYRespetaMinimo() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5, 3.0, 3.0) // A: 0..3 x 0..3
+        l = l.agregarAmbiente(obra, 6.0, 1.5, 2.0, 3.0) // B: 5..7 x 0..3
+        val idB = l.ultimoId
+        val o = l.obra(obra)!!
+
+        // Estirar borde izquierdo de B hacia el borde derecho de A (x = 3.0).
+        val izq = o.engancharAlRedimensionar(idB, 3.12, 0.0, 7.0, 3.0, mueveIzq = true, mueveArr = false, tolerancia = 0.2)
+        assertEquals(3.0, izq.x, 0.0001)
+        assertEquals(4.0, izq.ancho, 0.0001)
+        assertEquals(3.0, izq.guiaX!!, 0.0001)
+
+        // Estirar borde derecho de A hacia el izquierdo de B (x = 5.0).
+        val idA = o.ambientes.first().id
+        val der = o.engancharAlRedimensionar(idA, 0.0, 0.0, 4.9, 3.0, mueveIzq = false, mueveArr = false, tolerancia = 0.2)
+        assertEquals(0.0, der.x, 0.0001)
+        assertEquals(5.0, der.ancho, 0.0001)
+        assertEquals(5.0, der.guiaX!!, 0.0001)
+
+        // No engancha a un borde que dejaría ancho < LADO_MINIMO (0.5 m).
+        val muyChico = o.engancharAlRedimensionar(idA, 0.0, 0.0, 0.1, 3.0, mueveIzq = false, mueveArr = false, tolerancia = 0.5)
+        assertEquals(LADO_MINIMO, muyChico.ancho, 0.0001)
+        assertNull(muyChico.guiaX)
+    }
 }
