@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import io.github.neflim.electrodefra.nucleo.Almacen
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
+import io.github.neflim.electrodefra.nucleo.EstadoObra
 import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
@@ -50,12 +51,18 @@ class FormObra {
     var editando by mutableStateOf<Long?>(null)
     var nombre by mutableStateOf("")
     var direccion by mutableStateOf("")
+    var estado by mutableStateOf(EstadoObra.Relevada)
+    var cliente by mutableStateOf("")
+    var telefono by mutableStateOf("")
 
     fun cerrar() {
         abierto = false
         editando = null
         nombre = ""
         direccion = ""
+        estado = EstadoObra.Relevada
+        cliente = ""
+        telefono = ""
     }
 }
 
@@ -108,6 +115,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var pestana by mutableStateOf(Pestana.Plano)
     var aConfirmar by mutableStateOf<Borrable?>(null)
+    /** Filtro de la lista de obras (`null` = todas). */
+    var filtroEstado by mutableStateOf<EstadoObra?>(null)
 
     /** Qué parte del plano se ve. Se arma de nuevo al abrir otra obra. */
     var vista = Vista()
@@ -250,6 +259,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formObra.editando = id
         formObra.nombre = o.nombre
         formObra.direccion = o.direccion
+        formObra.estado = o.estado
+        formObra.cliente = o.cliente
+        formObra.telefono = o.telefono
         aConfirmar = null
     }
 
@@ -259,11 +271,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         var nueva: Long? = null
         val listo = modificar { l ->
             if (id == null) {
-                val n = l.agregarObra(f.nombre, f.direccion, LocalDate.now())
+                val n = l.agregarObra(f.nombre, f.direccion, LocalDate.now(), f.estado, f.cliente, f.telefono)
                 nueva = n.obras.first().id
                 n to null
             } else {
-                l.cambiarObra(id, f.nombre, f.direccion) to "Obra guardada"
+                l.cambiarObra(id, f.nombre, f.direccion, f.estado, f.cliente, f.telefono) to "Obra guardada"
             }
         }
         if (!listo) return
@@ -495,6 +507,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             obraId = null
             seleccion = null
             modo = Modo.Elegir
+            filtroEstado = null
             historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)
         } catch (e: Aviso) {

@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
 // El formato del archivo de datos. Si alguna vez cambia, se sube `version` y se
 // agrega acá cómo leer lo viejo.
 
-private const val VERSION_ACTUAL = 1
+private const val VERSION_ACTUAL = VERSION_DATOS
 
 /** Dos decimales alcanzan: es un centímetro. */
 private fun cm(valor: Double): Double = (valor * 100).roundToLong() / 100.0
@@ -43,6 +43,9 @@ private fun Obra.aJson(): JSONObject = JSONObject()
     .put("nombre", nombre)
     .put("direccion", direccion)
     .put("creada", creada.toString())
+    .put("estado", estado.codigo)
+    .put("cliente", cliente)
+    .put("telefono", telefono)
     .put(
         "ambientes",
         JSONArray(
@@ -96,6 +99,10 @@ fun libroDesdeJson(texto: String): Libro {
             nombre = o.getString("nombre"),
             direccion = o.optString("direccion"),
             creada = LocalDate.parse(o.getString("creada")),
+            // En versión 1 no existían estado, cliente ni teléfono: quedan con sus valores iniciales.
+            estado = EstadoObra.desdeCodigo(o.optString("estado", "")),
+            cliente = o.optString("cliente", ""),
+            telefono = o.optString("telefono", ""),
             ambientes = o.getJSONArray("ambientes").lista { a ->
                 Ambiente(
                     a.getLong("id"), a.getString("nombre"),

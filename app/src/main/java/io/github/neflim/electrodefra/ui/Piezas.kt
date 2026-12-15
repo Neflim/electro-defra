@@ -124,12 +124,14 @@ fun Campo(
     etiqueta: String,
     modifier: Modifier = Modifier,
     numerico: Boolean = false,
+    tipoTeclado: KeyboardType? = null,
     mayusculas: KeyboardCapitalization = KeyboardCapitalization.Sentences,
     alTerminar: (() -> Unit)? = null,
     alFinal: (@Composable () -> Unit)? = null,
 ) {
     val foco = LocalFocusManager.current
     val forma = RoundedCornerShape(12.dp)
+    val teclado = tipoTeclado ?: if (numerico) KeyboardType.Decimal else KeyboardType.Text
     BasicTextField(
         value = valor,
         onValueChange = alCambiar,
@@ -138,8 +140,8 @@ fun Campo(
         textStyle = TextStyle(color = Texto, fontSize = 16.sp),
         cursorBrush = SolidColor(Texto),
         keyboardOptions = KeyboardOptions(
-            capitalization = if (numerico) KeyboardCapitalization.None else mayusculas,
-            keyboardType = if (numerico) KeyboardType.Decimal else KeyboardType.Text,
+            capitalization = if (numerico || teclado == KeyboardType.Phone) KeyboardCapitalization.None else mayusculas,
+            keyboardType = teclado,
             imeAction = if (alTerminar != null) ImeAction.Done else ImeAction.Next,
         ),
         keyboardActions = KeyboardActions(

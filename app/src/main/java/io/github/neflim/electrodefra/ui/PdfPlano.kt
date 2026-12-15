@@ -126,11 +126,18 @@ private class EscritorPdf(
             c.drawText(truncar(obra.nombre, pTitulo, ANCHO_UTIL - 90f), MARGEN, y + 14f, pTitulo)
             y += 22f
             val sub = buildList {
+                add(obra.estado.etiqueta)
                 if (obra.direccion.isNotBlank()) add(obra.direccion)
                 add("Relevado el ${obra.creada.format(FECHA_PDF)}")
             }.joinToString(" · ")
             c.drawText(truncar(sub, pSubtitulo, ANCHO_UTIL), MARGEN, y + 8f, pSubtitulo)
-            y += 16f
+            y += 14f
+            val datosCliente = listOf(obra.cliente, obra.telefono).filter { it.isNotBlank() }.joinToString(" · ")
+            if (datosCliente.isNotEmpty()) {
+                c.drawText(truncar("Cliente: $datosCliente", pSubtitulo, ANCHO_UTIL), MARGEN, y + 8f, pSubtitulo)
+                y += 14f
+            }
+            y += 2f
             c.drawLine(MARGEN, y, PAGINA_ANCHO - MARGEN, y, pLinea)
             y += 12f
         } else {

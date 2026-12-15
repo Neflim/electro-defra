@@ -75,7 +75,8 @@ fun App(vm: ElectroViewModel) {
                     error != null -> SinDatos(vm, error)
                     vm.pantalla == Pantalla.Ajustes -> PantallaAjustes(vm)
                     vm.pantalla == Pantalla.Obra && obra != null -> Column(Modifier.fillMaxSize()) {
-                        Encabezado(obra.nombre, obra.direccion, alVolver = { vm.volver() })
+                        val subtitulo = listOf(obra.cliente, obra.direccion).filter { it.isNotBlank() }.joinToString(" · ")
+                        Encabezado(obra.nombre, subtitulo, alVolver = { vm.volver() })
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (vm.pestana) {
                                 Pestana.Plano -> PantallaPlano(vm, obra)

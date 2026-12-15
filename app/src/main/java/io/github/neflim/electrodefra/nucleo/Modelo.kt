@@ -10,6 +10,9 @@ import kotlin.math.roundToLong
 /** Error pensado para mostrárselo tal cual a la persona. */
 class Aviso(mensaje: String) : Exception(mensaje)
 
+/** Versión actual del formato de datos en disco (nucleo/Json.kt). */
+const val VERSION_DATOS = 2
+
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
 
@@ -93,12 +96,28 @@ data class ResumenAmbiente(val ambiente: Ambiente?, val porTipo: Map<Long, Int>)
     val total: Int get() = porTipo.values.sum()
 }
 
+/** En qué etapa está una obra. */
+enum class EstadoObra(val etiqueta: String, val codigo: String) {
+    Relevada("Relevada", "relevada"),
+    Presupuestada("Presupuestada", "presupuestada"),
+    EnCurso("En curso", "en_curso"),
+    Terminada("Terminada", "terminada");
+
+    companion object {
+        fun desdeCodigo(codigo: String?): EstadoObra =
+            entries.firstOrNull { it.codigo == codigo } ?: Relevada
+    }
+}
+
 /** Una casa o un trabajo. */
 data class Obra(
     val id: Long,
     val nombre: String,
     val direccion: String = "",
     val creada: LocalDate,
+    val estado: EstadoObra = EstadoObra.Relevada,
+    val cliente: String = "",
+    val telefono: String = "",
     val ambientes: List<Ambiente> = emptyList(),
     val circuitos: List<Circuito> = emptyList(),
     val puntos: List<Punto> = emptyList(),
@@ -199,13 +218,17 @@ data class Obra(
  * un error a mitad de camino nunca deja nada a medias.
  */
 data class Libro(
-    val version: Int = 1,
+    val version: Int = VERSION_DATOS,
     val ultimoId: Long = TIPOS_INICIALES.maxOf { it.id },
     val tipos: List<TipoPunto> = TIPOS_INICIALES,
     val obras: List<Obra> = emptyList(),
 ) {
     fun obra(id: Long?): Obra? = obras.firstOrNull { it.id == id }
     fun tipo(id: Long): TipoPunto? = tipos.firstOrNull { it.id == id }
+
+    /** Devuelve las obras en ese estado, o todas si [estado] es `null`. */
+    fun obrasPorEstado(estado: EstadoObra?): List<Obra> =
+        if (estado == null) obras else obras.filter { it.estado == estado }
 
     private fun conObra(id: Long, cambio: (Obra) -> Obra): Libro {
         if (obra(id) == null) throw Aviso("Esa obra ya no existe")
@@ -214,17 +237,48 @@ data class Libro(
 
     // ---- Obras ----
 
-    fun agregarObra(nombre: String, direccion: String, hoy: LocalDate): Libro {
+    fun agregarObra(
+        nombre: String,
+        direccion: String,
+        hoy: LocalDate,
+        estado: EstadoObra = EstadoObra.Relevada,
+        cliente: String = "",
+        telefono: String = "",
+    ): Libro {
         if (nombre.isBlank()) throw Aviso("Ponele un nombre a la obra (por ejemplo, el del cliente)")
         val id = ultimoId + 1
         val circuito = Circuito(id + 1, "Circuito 1", 0, LIMITE_INICIAL)
-        val obra = Obra(id, nombre.trim(), direccion.trim(), hoy, circuitos = listOf(circuito))
+        val obra = Obra(
+            id = id,
+            nombre = nombre.trim(),
+            direccion = direccion.trim(),
+            creada = hoy,
+            estado = estado,
+            cliente = cliente.trim(),
+            telefono = telefono.trim(),
+            circuitos = listOf(circuito),
+        )
         return copy(ultimoId = id + 1, obras = listOf(obra) + obras)
     }
 
-    fun cambiarObra(id: Long, nombre: String, direccion: String): Libro {
+    fun cambiarObra(
+        id: Long,
+        nombre: String,
+        direccion: String,
+        estado: EstadoObra? = null,
+        cliente: String? = null,
+        telefono: String? = null,
+    ): Libro {
         if (nombre.isBlank()) throw Aviso("Ponele un nombre a la obra")
-        return conObra(id) { it.copy(nombre = nombre.trim(), direccion = direccion.trim()) }
+        return conObra(id) { o ->
+            o.copy(
+                nombre = nombre.trim(),
+                direccion = direccion.trim(),
+                estado = estado ?: o.estado,
+                cliente = cliente?.trim() ?: o.cliente,
+                telefono = telefono?.trim() ?: o.telefono,
+            )
+        }
     }
 
     fun borrarObra(id: Long): Libro = copy(obras = obras.filterNot { it.id == id })

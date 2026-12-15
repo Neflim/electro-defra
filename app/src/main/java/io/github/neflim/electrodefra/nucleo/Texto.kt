@@ -95,7 +95,9 @@ fun plural(nombre: String, cantidad: Int): String {
 fun Obra.textoResumen(tipos: List<TipoPunto>): String = buildString {
     appendLine("⚡ $nombre")
     if (direccion.isNotBlank()) appendLine(direccion)
-    appendLine("Relevado el ${creada.format(FECHA)}")
+    val datosCliente = listOf(cliente, telefono).filter { it.isNotBlank() }.joinToString(" · ")
+    if (datosCliente.isNotEmpty()) appendLine("Cliente: $datosCliente")
+    appendLine("Estado: ${estado.etiqueta} · Relevado el ${creada.format(FECHA)}")
     appendLine()
     appendLine("CIRCUITOS")
     val estados = estados(tipos)

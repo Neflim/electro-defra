@@ -196,15 +196,20 @@ class ObraTest {
     @Test
     fun idaYVueltaPorJson() {
         var (l, obra, c1) = conObra()
+        l = l.cambiarObra(obra, "Casa de Pérez", "Calle 123", EstadoObra.EnCurso, "Juan Pérez", "11 5555-1234")
         l = l.agregarAmbiente(obra, 1.5, 1.5)
         l = l.cambiarAmbiente(obra, l.ultimoId, "Living", 3.25, 4.0, c1)
         l = l.agregarPunto(obra, toma, 1.234567, 2.0)
         l = l.cambiarPunto(obra, l.ultimoId, toma, null, "al lado de la tele")
         l = l.agregarTipo("Timbre", "TB", 6, false)
         val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
         assertEquals(l.tipos, vuelta.tipos)
         assertEquals(l.ultimoId, vuelta.ultimoId)
         val o = vuelta.obra(obra)!!
+        assertEquals(EstadoObra.EnCurso, o.estado)
+        assertEquals("Juan Pérez", o.cliente)
+        assertEquals("11 5555-1234", o.telefono)
         assertEquals(l.obra(obra)!!.ambientes, o.ambientes)
         assertEquals(1.23, o.puntos.single().x, 0.0)
         assertEquals("al lado de la tele", o.puntos.single().nota)
@@ -380,5 +385,66 @@ class ObraTest {
         assertEquals("plano-casa-de-perez.pdf", nombreArchivoPdf(l.obra(obra)!!))
         val l2 = l.cambiarObra(obra, "  Depto. 3°B / Ñandú  ", "")
         assertEquals("plano-depto-3-b-nandu.pdf", nombreArchivoPdf(l2.obra(obra)!!))
+    }
+
+    @Test
+    fun estadoDatosDeClienteYFiltroPorEstado() {
+        var l = Libro()
+            .agregarObra("Casa 1", "Calle 1", hoy, EstadoObra.Relevada, "  Ana  ", " 11 1111-1111 ")
+            .agregarObra("Casa 2", "Calle 2", hoy, EstadoObra.Presupuestada, "Beto", "")
+            .agregarObra("Casa 3", "Calle 3", hoy, EstadoObra.Terminada)
+
+        val casa1 = l.obras.first { it.nombre == "Casa 1" }
+        assertEquals(EstadoObra.Relevada, casa1.estado)
+        assertEquals("Ana", casa1.cliente)
+        assertEquals("11 1111-1111", casa1.telefono)
+
+        l = l.cambiarObra(casa1.id, "Casa 1", "Calle 1", EstadoObra.EnCurso, "Ana Gómez", "11 2222-3333")
+        val actualizada = l.obra(casa1.id)!!
+        assertEquals(EstadoObra.EnCurso, actualizada.estado)
+        assertEquals("Ana Gómez", actualizada.cliente)
+        assertEquals("11 2222-3333", actualizada.telefono)
+
+        assertEquals(3, l.obrasPorEstado(null).size)
+        assertEquals(listOf("Casa 1"), l.obrasPorEstado(EstadoObra.EnCurso).map { it.nombre })
+        assertEquals(listOf("Casa 2"), l.obrasPorEstado(EstadoObra.Presupuestada).map { it.nombre })
+        assertEquals(listOf("Casa 3"), l.obrasPorEstado(EstadoObra.Terminada).map { it.nombre })
+        assertTrue(l.obrasPorEstado(EstadoObra.Relevada).isEmpty())
+
+        val resumen = actualizada.textoResumen(l.tipos)
+        assertTrue(resumen, resumen.contains("Cliente: Ana Gómez · 11 2222-3333"))
+        assertTrue(resumen, resumen.contains("Estado: En curso"))
+    }
+
+    @Test
+    fun leeJsonVersionUnoSinEstadoNiCliente() {
+        val jsonViejo = """
+            {
+              "version": 1,
+              "ultimoId": 7,
+              "tipos": [
+                {"id": 1, "nombre": "Térmica", "letra": "TM", "color": 1, "cuenta": false},
+                {"id": 2, "nombre": "Luz", "letra": "L", "color": 0, "cuenta": true}
+              ],
+              "obras": [
+                {
+                  "id": 6,
+                  "nombre": "Obra vieja",
+                  "direccion": "Rivadavia 100",
+                  "creada": "2026-12-01",
+                  "ambientes": [],
+                  "circuitos": [{"id": 7, "nombre": "Circuito 1", "color": 0, "limite": 15}],
+                  "puntos": []
+                }
+              ]
+            }
+        """.trimIndent()
+        val libro = libroDesdeJson(jsonViejo)
+        assertEquals(VERSION_DATOS, libro.version)
+        val o = libro.obras.single()
+        assertEquals("Obra vieja", o.nombre)
+        assertEquals(EstadoObra.Relevada, o.estado)
+        assertEquals("", o.cliente)
+        assertEquals("", o.telefono)
     }
 }
