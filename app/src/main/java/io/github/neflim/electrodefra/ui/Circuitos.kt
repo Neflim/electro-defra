@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +19,7 @@ import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.nucleo.EstadoCircuito
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.TipoCircuito
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.plural
 
@@ -75,7 +75,14 @@ private fun TarjetaCircuito(vm: ElectroViewModel, e: EstadoCircuito) {
         banda = color(c.color),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Titulo(c.nombre, Modifier.weight(1f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Titulo(c.nombre)
+                val ficha = buildList {
+                    c.tipo?.let { add(it.etiqueta) }
+                    c.amperaje?.let { add("Térmica $it A") }
+                }.joinToString(" · ")
+                if (ficha.isNotEmpty()) Nota(ficha)
+            }
             Text(
                 "${e.bocas} / ${c.limite}",
                 color = colorConteo,
@@ -102,16 +109,34 @@ private fun FormularioCircuito(vm: ElectroViewModel) {
     val editando = f.editando
     Tarjeta {
         Titulo(if (editando == null) "Nuevo circuito" else "Cambiar circuito")
+        ConEtiqueta("Nombre") {
+            Campo(f.nombre, { f.nombre = it }, "Tomas cocina", "circuito-nombre", Modifier.fillMaxWidth())
+        }
+        ConEtiqueta("Tipo (sugiere límite y térmica)") {
+            Opciones(
+                listOf(Opcion<TipoCircuito?>(null, "Sin tipo")) +
+                    TipoCircuito.entries.map { Opcion<TipoCircuito?>(it, it.etiqueta) },
+                f.tipo,
+                "circuito-tipo",
+            ) { f.elegirTipo(it) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ConEtiqueta("Nombre", Modifier.weight(1f)) {
-                Campo(f.nombre, { f.nombre = it }, "Tomas cocina", "circuito-nombre", Modifier.fillMaxWidth())
-            }
-            ConEtiqueta("Límite de bocas", Modifier.width(110.dp)) {
+            ConEtiqueta("Límite de bocas", Modifier.weight(1f)) {
                 Campo(
                     f.limite,
                     { nuevo -> f.limite = nuevo.filter { it.isDigit() }.take(2) },
                     "15",
                     "circuito-limite",
+                    Modifier.fillMaxWidth(),
+                    numerico = true,
+                )
+            }
+            ConEtiqueta("Térmica (A)", Modifier.weight(1f)) {
+                Campo(
+                    f.amperaje,
+                    { nuevo -> f.amperaje = nuevo.filter { it.isDigit() }.take(3) },
+                    "16",
+                    "circuito-amperaje",
                     Modifier.fillMaxWidth(),
                     numerico = true,
                     alTerminar = vm::guardarCircuito,

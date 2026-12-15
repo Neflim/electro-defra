@@ -15,6 +15,8 @@ private fun cm(valor: Double): Double = (valor * 100).roundToLong() / 100.0
 
 private fun JSONObject.longONull(nombre: String): Long? = if (isNull(nombre) || !has(nombre)) null else getLong(nombre)
 
+private fun JSONObject.intONull(nombre: String): Int? = if (isNull(nombre) || !has(nombre)) null else getInt(nombre)
+
 private inline fun <T> JSONArray.lista(leer: (JSONObject) -> T): List<T> = (0 until length()).map { leer(getJSONObject(it)) }
 
 fun Libro.aJson(): String {
@@ -65,7 +67,13 @@ private fun Obra.aJson(): JSONObject = JSONObject()
         "circuitos",
         JSONArray(
             circuitos.map { c ->
-                JSONObject().put("id", c.id).put("nombre", c.nombre).put("color", c.color).put("limite", c.limite)
+                JSONObject()
+                    .put("id", c.id)
+                    .put("nombre", c.nombre)
+                    .put("color", c.color)
+                    .put("limite", c.limite)
+                    .put("tipo", c.tipo?.codigo ?: JSONObject.NULL)
+                    .put("amperaje", c.amperaje ?: JSONObject.NULL)
             },
         ),
     )
@@ -122,7 +130,16 @@ fun libroDesdeJson(texto: String): Libro {
                 )
             },
             circuitos = o.getJSONArray("circuitos").lista { c ->
-                Circuito(c.getLong("id"), c.getString("nombre"), c.getInt("color"), c.getInt("limite"))
+                // En versiones 1..4 no existían tipo ni amperaje: quedan en `null` («Sin tipo»).
+                val codigoTipo = if (c.isNull("tipo") || !c.has("tipo")) null else c.optString("tipo", "")
+                Circuito(
+                    c.getLong("id"),
+                    c.getString("nombre"),
+                    c.getInt("color"),
+                    c.getInt("limite"),
+                    TipoCircuito.desdeCodigo(codigoTipo),
+                    c.intONull("amperaje"),
+                )
             },
             puntos = o.getJSONArray("puntos").lista { p ->
                 val fotosJson = p.optJSONArray("fotos")

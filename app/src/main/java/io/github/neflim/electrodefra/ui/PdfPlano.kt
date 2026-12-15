@@ -400,10 +400,15 @@ private class EscritorPdf(
         pTrazo.strokeWidth = if (e.pasado) 1.1f else 0.7f
         c.drawRoundRect(rect, 5f, 5f, pTrazo)
 
-        // Puntito del circuito y nombre.
+        // Puntito del circuito, nombre y tipo/térmica.
         pRelleno.color = color(e.circuito.color).toArgb()
         c.drawCircle(rect.left + 12f, rect.top + 12f, 4.5f, pRelleno)
-        c.drawText(truncar(e.circuito.nombre, pCuerpoNegrita, 240f), rect.left + 22f, rect.top + 15f, pCuerpoNegrita)
+        val ficha = buildList {
+            e.circuito.tipo?.let { add(it.etiqueta) }
+            e.circuito.amperaje?.let { add("${it} A") }
+        }.joinToString(" · ")
+        val nombreCircuito = if (ficha.isEmpty()) e.circuito.nombre else "${e.circuito.nombre} ($ficha)"
+        c.drawText(truncar(nombreCircuito, pCuerpoNegrita, 260f), rect.left + 22f, rect.top + 15f, pCuerpoNegrita)
 
         // Conteo y estado a la derecha.
         val colorEstado = when {

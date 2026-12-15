@@ -34,7 +34,8 @@
    («Toma en Circuito 1: 11 de 15»). Al tocar un punto podés dejarle una nota y sacarle o adjuntar
    fotos (por ejemplo, la caja antes de taparla), verlas a pantalla completa con zoom y borrarlas.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
-   (se pasó).
+   (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
+   que sugiere límite de bocas y amperaje de la térmica (todo editable).
 6. **Resumen:** lo que hay en cada ambiente, en toda la obra y una lista buscable de los puntos con
    nota o foto (al tocar uno saltás directo al plano con ese punto elegido y centrado). **Exportar
    plano en PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el resumen por

@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 4
+const val VERSION_DATOS = 5
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -65,8 +65,37 @@ data class Ambiente(
     }
 }
 
+/**
+ * Clase de circuito del tablero. Al crear uno nuevo sugiere el límite de bocas y el amperaje
+ * de la térmica, pero todo queda editable. Los circuitos viejos quedan con tipo `null` («Sin tipo»).
+ */
+enum class TipoCircuito(
+    val etiqueta: String,
+    val codigo: String,
+    val limiteSugerido: Int,
+    val amperajeSugerido: Int,
+) {
+    Luces("Luces", "luces", limiteSugerido = 15, amperajeSugerido = 10),
+    Tomas("Tomas", "tomas", limiteSugerido = 15, amperajeSugerido = 16),
+    Especial("Especial", "especial", limiteSugerido = 12, amperajeSugerido = 20);
+
+    companion object {
+        fun desdeCodigo(codigo: String?): TipoCircuito? =
+            entries.firstOrNull { it.codigo == codigo }
+    }
+}
+
 /** Un circuito del tablero, con su térmica, y cuántas bocas admite. */
-data class Circuito(val id: Long, val nombre: String, val color: Int, val limite: Int)
+data class Circuito(
+    val id: Long,
+    val nombre: String,
+    val color: Int,
+    val limite: Int,
+    /** `null`: sin tipo asignado (por ejemplo, circuitos cargados antes de esta versión). */
+    val tipo: TipoCircuito? = null,
+    /** Amperaje de la térmica en amperes (ej. 10, 16, 20), o `null` si no se cargó. */
+    val amperaje: Int? = null,
+)
 
 /** Una boca, una térmica, una llave… puesta en el plano. */
 data class Punto(
@@ -469,20 +498,46 @@ data class Libro(
 
     // ---- Circuitos ----
 
-    fun agregarCircuito(obraId: Long, nombre: String, color: Int, limite: Int): Libro {
+    fun agregarCircuito(
+        obraId: Long,
+        nombre: String,
+        color: Int,
+        limite: Int,
+        tipo: TipoCircuito? = null,
+        amperaje: Int? = null,
+    ): Libro {
         val id = ultimoId + 1
         return conObra(obraId) { o ->
-            validarCircuito(o, null, nombre, limite)
-            o.copy(circuitos = o.circuitos + Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite))
+            validarCircuito(o, null, nombre, limite, amperaje)
+            val nuevo = Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite, tipo, amperaje)
+            o.copy(circuitos = o.circuitos + nuevo)
         }.copy(ultimoId = id)
     }
 
-    fun cambiarCircuito(obraId: Long, id: Long, nombre: String, color: Int, limite: Int): Libro = conObra(obraId) { o ->
+    fun cambiarCircuito(
+        obraId: Long,
+        id: Long,
+        nombre: String,
+        color: Int,
+        limite: Int,
+        tipo: TipoCircuito? = null,
+        amperaje: Int? = null,
+    ): Libro = conObra(obraId) { o ->
         if (o.circuito(id) == null) throw Aviso("Ese circuito ya no existe")
-        validarCircuito(o, id, nombre, limite)
+        validarCircuito(o, id, nombre, limite, amperaje)
         o.copy(
             circuitos = o.circuitos.map {
-                if (it.id == id) it.copy(nombre = nombre.trim(), color = color.mod(CANTIDAD_COLORES), limite = limite) else it
+                if (it.id == id) {
+                    it.copy(
+                        nombre = nombre.trim(),
+                        color = color.mod(CANTIDAD_COLORES),
+                        limite = limite,
+                        tipo = tipo,
+                        amperaje = amperaje,
+                    )
+                } else {
+                    it
+                }
             },
         )
     }
@@ -496,12 +551,13 @@ data class Libro(
         )
     }
 
-    private fun validarCircuito(o: Obra, id: Long?, nombre: String, limite: Int) {
+    private fun validarCircuito(o: Obra, id: Long?, nombre: String, limite: Int, amperaje: Int?) {
         if (nombre.isBlank()) throw Aviso("Ponele un nombre al circuito")
         if (o.circuitos.any { it.id != id && it.nombre.equals(nombre.trim(), ignoreCase = true) }) {
             throw Aviso("Ya hay un circuito que se llama «${nombre.trim()}»")
         }
         if (limite !in 1..99) throw Aviso("El límite tiene que ser un número entre 1 y 99")
+        if (amperaje != null && amperaje !in 1..200) throw Aviso("La térmica tiene que ser un número entre 1 y 200 A")
     }
 
     // ---- Puntos ----
@@ -668,6 +724,13 @@ fun leerMetros(texto: String, cual: String): Double {
 /** `"15"` → 15. */
 fun leerLimite(texto: String): Int =
     texto.trim().toIntOrNull() ?: throw Aviso("Escribí el límite de bocas en números")
+
+/** `""` → `null`; `"16"` o `"16 A"` → 16. */
+fun leerAmperaje(texto: String, cual: String = "térmica"): Int? {
+    val limpio = texto.trim().lowercase().removeSuffix("a").trim()
+    if (limpio.isEmpty()) return null
+    return limpio.toIntOrNull() ?: throw Aviso("Escribí el amperaje de la $cual en números (por ejemplo 16)")
+}
 
 private fun normalizarBusqueda(texto: String): String =
     Normalizer.normalize(texto.trim(), Normalizer.Form.NFD)

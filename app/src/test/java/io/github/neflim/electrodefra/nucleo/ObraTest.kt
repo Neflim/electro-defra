@@ -842,4 +842,61 @@ class ObraTest {
         // Sin coincidencias.
         assertTrue(o.puntosConNotaOFoto(l.tipos, "pileta").isEmpty())
     }
+
+    @Test
+    fun tipoDeCircuitoAmperajeYRetrocompatibilidadJson() {
+        assertEquals(15, TipoCircuito.Luces.limiteSugerido)
+        assertEquals(10, TipoCircuito.Luces.amperajeSugerido)
+        assertEquals(15, TipoCircuito.Tomas.limiteSugerido)
+        assertEquals(16, TipoCircuito.Tomas.amperajeSugerido)
+        assertEquals(12, TipoCircuito.Especial.limiteSugerido)
+        assertEquals(20, TipoCircuito.Especial.amperajeSugerido)
+
+        var (l, obra, _) = conObra()
+        l = l.agregarCircuito(obra, "Luces planta baja", 0, 15, TipoCircuito.Luces, 10)
+        val cLuces = l.ultimoId
+        l = l.agregarCircuito(obra, "Aire living", 4, 1, TipoCircuito.Especial, 25)
+        val cAire = l.ultimoId
+
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        val o = vuelta.obra(obra)!!
+        assertEquals(TipoCircuito.Luces, o.circuito(cLuces)!!.tipo)
+        assertEquals(10, o.circuito(cLuces)!!.amperaje)
+        assertEquals(TipoCircuito.Especial, o.circuito(cAire)!!.tipo)
+        assertEquals(25, o.circuito(cAire)!!.amperaje)
+
+        // Circuitos viejos sin tipo ni amperaje cargan como `null` («Sin tipo»).
+        val jsonV4 = """
+            {
+              "version": 4,
+              "ultimoId": 7,
+              "tipos": [{"id": 2, "nombre": "Luz", "letra": "L", "color": 0, "cuenta": true}],
+              "obras": [
+                {
+                  "id": 6,
+                  "nombre": "Obra v4",
+                  "direccion": "",
+                  "creada": "2026-12-15",
+                  "estado": "relevada",
+                  "cliente": "",
+                  "telefono": "",
+                  "ambientes": [],
+                  "circuitos": [{"id": 7, "nombre": "Circuito 1", "color": 0, "limite": 15}],
+                  "puntos": [],
+                  "fondo": null
+                }
+              ]
+            }
+        """.trimIndent()
+        val viejo = libroDesdeJson(jsonV4).obras.single().circuitos.single()
+        assertNull(viejo.tipo)
+        assertNull(viejo.amperaje)
+    }
+
+    @Test(expected = Aviso::class)
+    fun amperajeFueraDeRangoFalla() {
+        val (l, obra, _) = conObra()
+        l.agregarCircuito(obra, "C2", 0, 15, TipoCircuito.Tomas, 250)
+    }
 }

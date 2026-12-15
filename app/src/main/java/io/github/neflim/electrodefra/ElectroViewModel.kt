@@ -18,6 +18,8 @@ import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.TipoCircuito
+import io.github.neflim.electrodefra.nucleo.leerAmperaje
 import io.github.neflim.electrodefra.nucleo.leerLimite
 import io.github.neflim.electrodefra.nucleo.leerMetros
 import io.github.neflim.electrodefra.nucleo.plural
@@ -89,12 +91,28 @@ class FormCircuito {
     var nombre by mutableStateOf("")
     var color by mutableStateOf(0)
     var limite by mutableStateOf(LIMITE_INICIAL.toString())
+    var tipo by mutableStateOf<TipoCircuito?>(null)
+    var amperaje by mutableStateOf("")
+
+    /** Al elegir un tipo en un circuito nuevo sugiere límite y térmica; si se edita, solo completa si estaba vacío. */
+    fun elegirTipo(nuevo: TipoCircuito?) {
+        tipo = nuevo
+        if (nuevo == null) return
+        if (editando == null) {
+            limite = nuevo.limiteSugerido.toString()
+            amperaje = nuevo.amperajeSugerido.toString()
+        } else if (amperaje.isBlank()) {
+            amperaje = nuevo.amperajeSugerido.toString()
+        }
+    }
 
     fun cerrar() {
         abierto = false
         editando = null
         nombre = ""
         limite = LIMITE_INICIAL.toString()
+        tipo = null
+        amperaje = ""
     }
 }
 
@@ -599,6 +617,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formCircuito.nombre = c.nombre
         formCircuito.color = c.color
         formCircuito.limite = c.limite.toString()
+        formCircuito.tipo = c.tipo
+        formCircuito.amperaje = c.amperaje?.toString().orEmpty()
         aConfirmar = null
     }
 
@@ -608,10 +628,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         val editando = f.editando
         val listo = modificar(registrarHistorial = true) { l ->
             val limite = leerLimite(f.limite)
+            val amperaje = leerAmperaje(f.amperaje, "térmica")
             if (editando == null) {
-                l.agregarCircuito(id, f.nombre, f.color, limite) to "Circuito agregado: ${f.nombre.trim()}"
+                l.agregarCircuito(id, f.nombre, f.color, limite, f.tipo, amperaje) to "Circuito agregado: ${f.nombre.trim()}"
             } else {
-                l.cambiarCircuito(id, editando, f.nombre, f.color, limite) to "Circuito guardado"
+                l.cambiarCircuito(id, editando, f.nombre, f.color, limite, f.tipo, amperaje) to "Circuito guardado"
             }
         }
         if (listo) f.cerrar()

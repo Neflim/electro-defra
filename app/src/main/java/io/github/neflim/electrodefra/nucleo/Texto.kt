@@ -134,7 +134,12 @@ fun Obra.textoResumen(tipos: List<TipoPunto>): String = buildString {
             e.lleno -> "⚠️"
             else -> "✅"
         }
-        appendLine("$marca ${e.circuito.nombre}: ${e.bocas} de ${e.circuito.limite} bocas")
+        val ficha = buildList {
+            e.circuito.tipo?.let { add(it.etiqueta) }
+            e.circuito.amperaje?.let { add("${it} A") }
+        }.joinToString(" · ")
+        val sufijo = if (ficha.isEmpty()) "" else " ($ficha)"
+        appendLine("$marca ${e.circuito.nombre}$sufijo: ${e.bocas} de ${e.circuito.limite} bocas")
         if (e.ambientes.isNotEmpty()) appendLine("   ${e.ambientes.joinToString(", ")}")
         appendLine("   ${detalle(e.porTipo, tipos)}")
     }
