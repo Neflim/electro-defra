@@ -119,6 +119,17 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `ui/App.kt`, `Circuitos.kt`, `Tablero.kt`, `Resumen.kt`, `Ajustes.kt`, `Obras.kt`: memorización con `remember(...)` de `estados`, `sueltos`, `avisosSeparados`, `materialesDeObra`, `calcularPresupuesto`, `catalogoMateriales`, etc. (eliminando ejecuciones cuadruplicadas de `obra.avisos`).
   - `ui/PdfPlano.kt`, `PdfPresupuesto.kt`, `Iconos.kt`: utilidades y constantes A4 unificadas (`prepararArchivoExportado` solo borra PDFs viejos > 1 hora para no pisar exportaciones consecutivas de plano y presupuesto), reutilización de `Paint` fuera de loops y eliminación de `Iconos.Casa` sin usar.
 
+### Cableado a color, puertas, cotas y exportación al PDF (`1.2.0`)
+- **Cableado con colores reales y fondo transparente (`9fcca9a`):**
+  - `nucleo/Cableado.kt`, `Modelo.kt`, `Json.kt`: `VERSION_DATOS = 9` (retrocompatible con v1..v8), `ColorCable` con 8 colores estándar de obra (Negro, Verde/Amarillo rayado para tierra, Azul, Rojo, Blanco, Violeta, Amarillo y Marrón), `TramoCable(id, desdePuntoId, hastaPuntoId, colores, distanciaManual, nota)` con cálculo automático en planta (`hypot`) u override manual, duplicado automático con el ambiente y limpieza al borrar un punto.
+  - `ElectroViewModel.kt`, `ui/Iconos.kt`, `ui/Plano.kt`: botón **Fondo transparente** (`Iconos.Capas`) arriba a la derecha para atenuar ambientes y grilla mientras se cablea, herramienta **Cable** (`Modo.Cablear`) en la barra inferior y botón directo en `PanelPunto`, trazado paralelo de cada conductor con contorno de contraste (para negro en modo oscuro y blanco en modo claro) + verde/amarillo rayado + etiqueta de distancia en el punto medio, y `PanelTramo` con selector múltiple de colores, distancia real y nota.
+- **Puertas, altura piso/techo y cotas automáticas (`5aea9c6`):**
+  - `nucleo/Cableado.kt`, `Modelo.kt`, `Json.kt`: `LadoPared`, `Puerta(id, ambienteId, lado, posicion, ancho)`, `Ambiente.alturaTecho`, `Punto.alturaPiso` y `Obra.cotasDePunto(p)` (paredes más cercanas, esquina más cercana, distancia a puerta más cercana, distancia al techo `alturaTecho - alturaPiso` y lista de cajas conectadas). Las puertas se ajustan al redimensionar, se duplican y se borran con su ambiente.
+  - `ui/Plano.kt`: dibujo arquitectónico de puertas en el Canvas (vano abierto + hoja + arco de barrido de 90°), líneas de cota en vivo hacia las dos paredes más cercanas al seleccionar/arrastrar un punto, carga de altura de techo y gestión de puertas en `PanelAmbiente`, y bloque **Ubicación y medidas** en `PanelPunto` con atajos rápidos de altura desde el piso (`0,3 m`, `1,1 m`, `2,1 m`) y salto directo a cada cable conectado.
+- **Exportación de puertas, cableado y cotas al PDF del plano (`1d83a14`):**
+  - `ui/PdfPlano.kt`, `ui/Resumen.kt`, `README.md`: opción **Incluir cableado y cotas** en Resumen; el PDF del plano dibuja las puertas, suaviza el relleno de ambientes cuando hay cableado, dibuja cada conductor paralelo con sus colores (incluyendo tierra rayada y borde en blanco) y distancias entre cajas sobre el plano, y agrega las secciones **CABLEADO** (leyenda de colores + lista de tramos + suma total) y **UBICACIÓN Y MEDIDAS DE CAJAS** (planilla agrupada por ambiente con paredes, esquina, puerta, piso/techo y cajas conectadas).
+- **Pruebas:** `ObraTest.kt` (`cableadoConColoresDistanciaManualDuplicadoYJson` y `puertasAlturaPisoTechoYCotasDePuntoYJson`).
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -138,6 +149,8 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Dinero siempre en `Long` (pesos enteros) y materiales normalizados:** todos los precios, subtotales, ajustes y totales se representan en `Long` (pesos argentinos sin centavos) y los cálculos fraccionarios (`días × valorDía` y `subtotal × % / 100.0`) se redondean con `roundToLong()`, evitando centavos raros de punto flotante. Los nombres de materiales se unifican por `claveMaterial` (minúsculas y sin tildes) para sumar correctamente insumos repetidos entre distintos tipos de punto.
 - **Presupuesto separado del plano y sin forzar precios iniciales:** como los precios en Argentina cambian seguido y el electricista todavía no pasó lista propia, el catálogo de materiales trae ejemplos razonables de insumos por punto (editables) pero los precios arrancan en `$ 0` con aviso visible de qué falta cargar. El PDF de presupuesto es un archivo separado (`presupuesto-*.pdf`) listo para mandar directo al cliente por WhatsApp sin mezclar detalles internos del relevamiento.
 - **Ofrecimiento del PDF solo en transición real a «Presupuestada»:** `debeOfrecerPdfPresupuesto` solo dispara la tarjeta cuando una obra existente cambia desde otro estado a `Presupuestada` (no al crear una obra vacía nueva ni al editar el teléfono de una obra que ya estaba presupuestada).
+- **Puertas ancladas a la pared del ambiente y alturas en 2D:** guardar cada `Puerta` por `(ambienteId, lado, posicion, ancho)` hace que acompañe automáticamente al ambiente al moverlo, se acomode al redimensionar y permita calcular exacto `distanciaPuntoASegmento` contra el vano. Como el plano es 2D en planta, las cotas verticales se modelan con `Ambiente.alturaTecho` y `Punto.alturaPiso` (con atajos de obra `0,3 m`, `1,1 m`, `2,1 m`), calculando sola la distancia al techo.
+- **Cableado punto a punto con colores reales y contraste en ambos temas:** cada `TramoCable` conecta dos cajas y dibuja sus conductores en paralelo con un contorno de contraste automático (claro para Negro en tema oscuro; oscuro para Blanco en tema claro y papel PDF) y trazo rayado verde/amarillo para Tierra. La distancia usa la recta en planta por defecto y permite escribir una distancia real a mano cuando el tendido sube/baja por pared o cielorraso.
 
 ---
 
@@ -147,10 +160,10 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Lista inicial de materiales por tipo de punto:** se cargaron ejemplos típicos de obra residencial argentina (`MATERIALES_INICIALES`), todos editables desde Ajustes; ajustar los nombres/cantidades por defecto cuando el electricista pase la lista definitiva de su padre.
 - **Pruebas visuales en celular real (v1.0.0):** validar en campo el PDF del plano (con fotos y tablero), el PDF de presupuesto por WhatsApp, el reordenamiento por arrastre en Tablero y el tacto de los controles en ambos temas (claro/oscuro). *(Confirmado por el electricista: duplicar un subambiente conserva el circuito heredado del sector tal como quedó implementado.)*
 
-### Próxima etapa planificada (`1.2.0` — pedido del electricista)
-- Fondo transparente / atenuación del plano para marcar el **cableado con colores reales** (negro, verde con amarillo para tierra, azul, rojo, blanco, violeta, amarillo).
-- **Distancias y cotas de ubicación:** distancia entre cajas conectadas, distancia a esquinas/paredes, puertas, altura desde el piso y al techo, todo exportable al PDF.
+### Ideas futuras / ajustes post 1.2
 - Evaluar a futuro una variante visual del **Tablero** integrado arriba/abajo dentro de la pestaña **Circuitos** para compararla con la cuarta pestaña actual.
+- Opcional a futuro: sumar automáticamente los tramos de cableado (`Obra.tramos`) como sugerencia en la lista de materiales cuando el electricista lo quiera usar así.
+- Ajustes menores y fixes según devolución del uso real en obra de la `1.2.0`.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).
