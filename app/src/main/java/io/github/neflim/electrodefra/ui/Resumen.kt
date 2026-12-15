@@ -36,8 +36,10 @@ import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.avisosActivos
 import io.github.neflim.electrodefra.nucleo.avisosOcultos
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.materialesDeObra
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.nucleo.textoMateriales
 import io.github.neflim.electrodefra.nucleo.textoResumen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,6 +53,8 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val resumen = obra.resumenPorAmbiente()
     val totalFotos = obra.puntos.sumOf { it.fotos.size }
     val todosDestacados = obra.puntosConNotaOFoto(tipos)
+    val materiales = obra.materialesDeObra(tipos)
+    val tieneLargos = obra.circuitos.any { (it.largoMetros ?: 0.0) > 0.0 }
     var incluirFotos by remember(obra.id) { mutableStateOf(true) }
     var exportandoPdf by remember { mutableStateOf(false) }
     var busqueda by remember(obra.id) { mutableStateOf("") }
@@ -126,6 +130,50 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
         }
         if (obra.avisosActivos(tipos).isNotEmpty() || obra.avisosOcultos(tipos).isNotEmpty()) {
             item { TarjetaAvisos(vm, obra) }
+        }
+        if (materiales.isNotEmpty()) {
+            item {
+                val c = colores
+                Tarjeta {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Titulo("Lista de materiales", Modifier.weight(1f))
+                        Boton(
+                            "Compartir",
+                            {
+                                val enviar = Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_SUBJECT, "Materiales — ${obra.nombre}")
+                                    .putExtra(Intent.EXTRA_TEXT, obra.textoMateriales(tipos))
+                                contexto.startActivity(Intent.createChooser(enviar, "Compartir lista de materiales"))
+                            },
+                            icono = Iconos.Compartir,
+                        )
+                    }
+                    for (r in materiales) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(r.material, Modifier.weight(1f), color = c.texto, fontSize = 14.sp)
+                            Text(
+                                "${r.cantidad} ${r.unidad}",
+                                color = c.texto,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
+                    Nota(
+                        if (tieneLargos) {
+                            "Cable estimado en 3 conductores por metro (fase, neutro y tierra). Editá los materiales por punto en Ajustes."
+                        } else {
+                            "Si cargás el largo aprox. en cada circuito, también calcula metros de caño y cable. Editá los insumos en Ajustes."
+                        },
+                    )
+                }
+            }
         }
         if (todosDestacados.isNotEmpty()) {
             item {

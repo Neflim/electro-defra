@@ -43,11 +43,13 @@
    desde los puntos de la derecha para reordenarlas, tocá el lápiz para cambiar amperaje o
    disyuntor, o tocá una térmica para resaltar sus ambientes en el plano. El tablero también sale en
    el PDF.
-7. **Resumen:** lo que hay en cada ambiente, en toda la obra y una lista buscable de los puntos con
-   nota o foto (al tocar uno saltás directo al plano con ese punto elegido y centrado). **Exportar
-   plano en PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el tablero, el
-   resumen por ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en
-   texto** lo manda como texto por WhatsApp o donde quieras.
+7. **Resumen:** lo que hay en cada ambiente, en toda la obra, la **lista automática de materiales**
+   (puntos + térmicas + disyuntores + caño y cable si cargaste el largo aproximado de cada circuito,
+   lista para compartir) y una lista buscable de los puntos con nota o foto (al tocar uno saltás
+   directo al plano con ese punto elegido y centrado). **Exportar plano en PDF** genera un PDF con
+   el dibujo, los puntos, la leyenda, los circuitos, el tablero, el resumen por ambiente y (si lo
+   activás) las fotos de los puntos al final; **Compartir resumen en texto** lo manda como texto por
+   WhatsApp o donde quieras.
 8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto junto con los **materiales que lleva cada punto** y hacés copias
    de seguridad.

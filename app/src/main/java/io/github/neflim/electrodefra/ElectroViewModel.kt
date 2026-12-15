@@ -21,8 +21,10 @@ import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
 import io.github.neflim.electrodefra.nucleo.leerAmperaje
+import io.github.neflim.electrodefra.nucleo.leerLargoOpcional
 import io.github.neflim.electrodefra.nucleo.leerLimite
 import io.github.neflim.electrodefra.nucleo.leerMetros
+import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
@@ -108,6 +110,7 @@ class FormCircuito {
     var limite by mutableStateOf(LIMITE_INICIAL.toString())
     var tipo by mutableStateOf<TipoCircuito?>(null)
     var amperaje by mutableStateOf("")
+    var largo by mutableStateOf("")
     var disyuntor by mutableStateOf<Long?>(null)
 
     /** Al elegir un tipo en un circuito nuevo sugiere límite y térmica; si se edita, solo completa si estaba vacío. */
@@ -129,6 +132,7 @@ class FormCircuito {
         limite = LIMITE_INICIAL.toString()
         tipo = null
         amperaje = ""
+        largo = ""
         disyuntor = null
     }
 }
@@ -766,6 +770,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formCircuito.limite = c.limite.toString()
         formCircuito.tipo = c.tipo
         formCircuito.amperaje = c.amperaje?.toString().orEmpty()
+        formCircuito.largo = c.largoMetros?.let { metros(it).removeSuffix(" m") }.orEmpty()
         formCircuito.disyuntor = c.disyuntor
         aConfirmar = null
     }
@@ -777,10 +782,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         val listo = modificar(registrarHistorial = true) { l ->
             val limite = leerLimite(f.limite)
             val amperaje = leerAmperaje(f.amperaje, "térmica")
+            val largo = leerLargoOpcional(f.largo)
             if (editando == null) {
-                l.agregarCircuito(id, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor) to "Circuito agregado: ${f.nombre.trim()}"
+                l.agregarCircuito(id, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor, largo) to "Circuito agregado: ${f.nombre.trim()}"
             } else {
-                l.cambiarCircuito(id, editando, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor) to "Circuito guardado"
+                l.cambiarCircuito(id, editando, f.nombre, f.color, limite, f.tipo, amperaje, f.disyuntor, largo) to "Circuito guardado"
             }
         }
         if (listo) f.cerrar()

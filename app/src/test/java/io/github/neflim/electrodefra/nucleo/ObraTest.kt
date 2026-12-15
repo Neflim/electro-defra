@@ -1071,4 +1071,43 @@ class ObraTest {
         assertEquals(4, viejo.tipo(toma)!!.materiales.size)
         assertEquals(2, viejo.tipo(luz)!!.materiales.size)
     }
+
+    @Test
+    fun listaDeMaterialesSumaPuntosTableroYCableCano() {
+        var (l, obra, c1) = conObra()
+        l = l.agregarDisyuntor(obra, "Disyuntor 1", 40)
+        val d1 = l.ultimoId
+        l = l.cambiarCircuito(obra, c1, "Luces", 0, 15, TipoCircuito.Luces, 10, d1, largoMetros = 12.5)
+        l = l.agregarCircuito(obra, "Tomas", 2, 15, TipoCircuito.Tomas, 16, d1, largoMetros = 20.0)
+        l = l.agregarCircuito(obra, "Tomas 2", 3, 15, TipoCircuito.Tomas, 16, d1, largoMetros = null)
+        // 2 tomas + 1 llave (comparten Caja rectangular, Bastidor y Tapa) + 3 luces.
+        repeat(2) { l = l.agregarPunto(obra, toma, 1.0, 1.0) }
+        l = l.agregarPunto(obra, llave, 1.5, 1.0)
+        repeat(3) { l = l.agregarPunto(obra, luz, 2.0, 2.0) }
+
+        val mats = l.obra(obra)!!.materialesDeObra(l.tipos).associateBy { it.material }
+        // 2 tomas + 1 llave = 3 cajas rectangulares, 3 bastidores, 3 tapas.
+        assertEquals(3, mats["Caja rectangular"]!!.cantidad)
+        assertEquals(3, mats["Bastidor"]!!.cantidad)
+        assertEquals(3, mats["Tapa"]!!.cantidad)
+        assertEquals(2, mats["Módulo toma 10A"]!!.cantidad)
+        assertEquals(1, mats["Módulo punto"]!!.cantidad)
+        assertEquals(3, mats["Caja octogonal"]!!.cantidad)
+        assertEquals(3, mats["Portalámpara"]!!.cantidad)
+        // Tablero: 1 térmica 10A, 2 térmicas 16A y 1 disyuntor 40A.
+        assertEquals(1, mats["Térmica bipolar 10A"]!!.cantidad)
+        assertEquals(2, mats["Térmica bipolar 16A"]!!.cantidad)
+        assertEquals(1, mats["Disyuntor diferencial 40A"]!!.cantidad)
+        // Caño corrugado: ceil(12.5) + ceil(20.0) = 13 + 20 = 33 m.
+        assertEquals(33, mats["Caño corrugado"]!!.cantidad)
+        assertEquals("m", mats["Caño corrugado"]!!.unidad)
+        // Cable 1,5 mm² (Luces): ceil(12.5 * 3) = 38 m; cable 2,5 mm² (Tomas): 60 m.
+        assertEquals(38, mats["Cable unipolar 1,5 mm²"]!!.cantidad)
+        assertEquals(60, mats["Cable unipolar 2,5 mm²"]!!.cantidad)
+
+        // Largo por circuito persiste ida y vuelta en JSON.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(12.5, vuelta.obra(obra)!!.circuito(c1)!!.largoMetros!!, 0.0)
+        assertTrue(vuelta.obra(obra)!!.textoMateriales(vuelta.tipos).contains("Caño corrugado: 33 m"))
+    }
 }

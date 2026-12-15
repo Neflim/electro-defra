@@ -32,6 +32,7 @@ import io.github.neflim.electrodefra.nucleo.TipoCircuito
 import io.github.neflim.electrodefra.nucleo.avisosActivos
 import io.github.neflim.electrodefra.nucleo.avisosOcultos
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
 
 @Composable
@@ -97,6 +98,7 @@ private fun TarjetaCircuito(vm: ElectroViewModel, obra: Obra, e: EstadoCircuito)
                 val ficha = buildList {
                     c.tipo?.let { add(it.etiqueta) }
                     c.amperaje?.let { add("Térmica $it A") }
+                    c.largoMetros?.let { add(metros(it)) }
                     disyuntorNombre?.let { add(it) }
                 }.joinToString(" · ")
                 if (ficha.isNotEmpty()) Nota(ficha)
@@ -155,6 +157,16 @@ internal fun FormularioCircuito(vm: ElectroViewModel, obra: Obra) {
                     { nuevo -> f.amperaje = nuevo.filter { it.isDigit() }.take(3) },
                     "16",
                     "circuito-amperaje",
+                    Modifier.fillMaxWidth(),
+                    numerico = true,
+                )
+            }
+            ConEtiqueta("Largo (m)", Modifier.weight(1f)) {
+                Campo(
+                    f.largo,
+                    { f.largo = it },
+                    "Opcional",
+                    "circuito-largo",
                     Modifier.fillMaxWidth(),
                     numerico = true,
                     alTerminar = vm::guardarCircuito,

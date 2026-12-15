@@ -112,6 +112,8 @@ data class Circuito(
     val amperaje: Int? = null,
     /** Id del [Disyuntor] del que cuelga en el tablero, o `null` si todavía no se asignó. */
     val disyuntor: Long? = null,
+    /** Largo aproximado del tendido en metros (opcional, para estimar caño y cable). */
+    val largoMetros: Double? = null,
 )
 
 /** Una boca, una térmica, una llave… puesta en el plano. */
@@ -571,12 +573,13 @@ data class Libro(
         tipo: TipoCircuito? = null,
         amperaje: Int? = null,
         disyuntor: Long? = null,
+        largoMetros: Double? = null,
     ): Libro {
         val id = ultimoId + 1
         return conObra(obraId) { o ->
-            validarCircuito(o, null, nombre, limite, amperaje)
+            validarCircuito(o, null, nombre, limite, amperaje, largoMetros)
             val disyValido = disyuntor?.takeIf { o.disyuntor(it) != null }
-            val nuevo = Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite, tipo, amperaje, disyValido)
+            val nuevo = Circuito(id, nombre.trim(), color.mod(CANTIDAD_COLORES), limite, tipo, amperaje, disyValido, largoMetros)
             o.copy(circuitos = o.circuitos + nuevo)
         }.copy(ultimoId = id)
     }
@@ -590,9 +593,10 @@ data class Libro(
         tipo: TipoCircuito? = null,
         amperaje: Int? = null,
         disyuntor: Long? = null,
+        largoMetros: Double? = null,
     ): Libro = conObra(obraId) { o ->
         if (o.circuito(id) == null) throw Aviso("Ese circuito ya no existe")
-        validarCircuito(o, id, nombre, limite, amperaje)
+        validarCircuito(o, id, nombre, limite, amperaje, largoMetros)
         val disyValido = disyuntor?.takeIf { o.disyuntor(it) != null }
         o.copy(
             circuitos = o.circuitos.map {
@@ -604,6 +608,7 @@ data class Libro(
                         tipo = tipo,
                         amperaje = amperaje,
                         disyuntor = disyValido,
+                        largoMetros = largoMetros,
                     )
                 } else {
                     it
@@ -634,13 +639,16 @@ data class Libro(
         )
     }
 
-    private fun validarCircuito(o: Obra, id: Long?, nombre: String, limite: Int, amperaje: Int?) {
+    private fun validarCircuito(o: Obra, id: Long?, nombre: String, limite: Int, amperaje: Int?, largoMetros: Double?) {
         if (nombre.isBlank()) throw Aviso("Ponele un nombre al circuito")
         if (o.circuitos.any { it.id != id && it.nombre.equals(nombre.trim(), ignoreCase = true) }) {
             throw Aviso("Ya hay un circuito que se llama «${nombre.trim()}»")
         }
         if (limite !in 1..99) throw Aviso("El límite tiene que ser un número entre 1 y 99")
         if (amperaje != null && amperaje !in 1..200) throw Aviso("La térmica tiene que ser un número entre 1 y 200 A")
+        if (largoMetros != null && (largoMetros.isNaN() || largoMetros < 0.5 || largoMetros > 500.0)) {
+            throw Aviso("El largo aproximado tiene que ser entre 0,5 m y 500 m")
+        }
     }
 
     // ---- Puntos ----
@@ -835,6 +843,10 @@ fun leerAmperaje(texto: String, cual: String = "térmica"): Int? {
     if (limpio.isEmpty()) return null
     return limpio.toIntOrNull() ?: throw Aviso("Escribí el amperaje de la $cual en números (por ejemplo 16)")
 }
+
+/** `""` → `null`; `"18,5"` → `18.5`. */
+fun leerLargoOpcional(texto: String): Double? =
+    if (texto.isBlank()) null else leerMetros(texto, "largo")
 
 private fun normalizarBusqueda(texto: String): String =
     Normalizer.normalize(texto.trim(), Normalizer.Form.NFD)

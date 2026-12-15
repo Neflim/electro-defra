@@ -17,6 +17,8 @@ private fun JSONObject.longONull(nombre: String): Long? = if (isNull(nombre) || 
 
 private fun JSONObject.intONull(nombre: String): Int? = if (isNull(nombre) || !has(nombre)) null else getInt(nombre)
 
+private fun JSONObject.doubleONull(nombre: String): Double? = if (isNull(nombre) || !has(nombre)) null else getDouble(nombre)
+
 private inline fun <T> JSONArray.lista(leer: (JSONObject) -> T): List<T> = (0 until length()).map { leer(getJSONObject(it)) }
 
 fun Libro.aJson(): String {
@@ -94,6 +96,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("tipo", c.tipo?.codigo ?: JSONObject.NULL)
                     .put("amperaje", c.amperaje ?: JSONObject.NULL)
                     .put("disyuntor", c.disyuntor ?: JSONObject.NULL)
+                    .put("largo", c.largoMetros?.let { cm(it) } ?: JSONObject.NULL)
             },
         ),
     )
@@ -173,6 +176,7 @@ fun libroDesdeJson(texto: String): Libro {
                     TipoCircuito.desdeCodigo(codigoTipo),
                     c.intONull("amperaje"),
                     c.longONull("disyuntor"),
+                    c.doubleONull("largo"),
                 )
             },
             puntos = o.getJSONArray("puntos").lista { p ->
