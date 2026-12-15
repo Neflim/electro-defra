@@ -77,7 +77,12 @@ fun exportarPlanoPdf(
 }
 
 /** Comparte el archivo PDF con el selector de Android usando FileProvider. */
-fun compartirPdf(contexto: Context, archivo: File, asunto: String) {
+fun compartirPdf(
+    contexto: Context,
+    archivo: File,
+    asunto: String,
+    tituloSelector: String = "Compartir plano en PDF",
+) {
     val uri = FileProvider.getUriForFile(contexto, "${contexto.packageName}.archivos", archivo)
     val enviar = Intent(Intent.ACTION_SEND)
         .setType("application/pdf")
@@ -85,7 +90,7 @@ fun compartirPdf(contexto: Context, archivo: File, asunto: String) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     enviar.clipData = ClipData.newRawUri(archivo.name, uri)
-    contexto.startActivity(Intent.createChooser(enviar, "Compartir plano en PDF"))
+    contexto.startActivity(Intent.createChooser(enviar, tituloSelector))
 }
 
 private class EscritorPdf(

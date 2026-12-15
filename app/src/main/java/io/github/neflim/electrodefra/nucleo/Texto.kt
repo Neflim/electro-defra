@@ -78,15 +78,25 @@ fun Obra.fotosParaPdf(): List<FotoParaPdf> {
     }
 }
 
-/** Nombre de archivo seguro para compartir el PDF: «Casa de Pérez» → «plano-casa-de-perez.pdf». */
-fun nombreArchivoPdf(obra: Obra): String {
+private fun slugNombreObra(obra: Obra): String {
     val sinAcentos = Normalizer.normalize(obra.nombre.trim(), Normalizer.Form.NFD)
         .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-    val limpio = sinAcentos.lowercase()
+    return sinAcentos.lowercase()
         .replace(Regex("[^a-z0-9]+"), "-")
         .trim('-')
         .take(50)
+}
+
+/** Nombre de archivo seguro para compartir el PDF del plano: «Casa de Pérez» → «plano-casa-de-perez.pdf». */
+fun nombreArchivoPdf(obra: Obra): String {
+    val limpio = slugNombreObra(obra)
     return if (limpio.isEmpty()) "plano-obra.pdf" else "plano-$limpio.pdf"
+}
+
+/** Nombre de archivo seguro para el PDF de presupuesto: «Casa de Pérez» → «presupuesto-casa-de-perez.pdf». */
+fun nombreArchivoPresupuestoPdf(obra: Obra): String {
+    val limpio = slugNombreObra(obra)
+    return if (limpio.isEmpty()) "presupuesto-obra.pdf" else "presupuesto-$limpio.pdf"
 }
 
 /** `3 Tomas · 2 Luces`, en el orden de los tipos. */

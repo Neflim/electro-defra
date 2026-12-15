@@ -1159,9 +1159,13 @@ class ObraTest {
         assertEquals(validez, vuelta.obra(obra)!!.presupuesto.validoHasta)
         assertEquals(7, vuelta.obra(obra)!!.presupuesto.ajustePorcentaje)
 
-        // Texto de presupuesto listo para WhatsApp.
-        val texto = vuelta.obra(obra)!!.textoPresupuesto(vuelta.tipos, vuelta.precios, hoy)
+        // Texto de presupuesto listo para WhatsApp y nombre de archivo PDF.
+        val obraVuelta = vuelta.obra(obra)!!
+        val texto = obraVuelta.textoPresupuesto(vuelta.tipos, vuelta.precios, hoy)
         assertTrue(texto, texto.contains("TOTAL: $ 136.427"))
         assertTrue(texto, texto.contains("Válido hasta: 30/12/2026"))
+        assertEquals("presupuesto-casa-de-perez.pdf", nombreArchivoPresupuestoPdf(obraVuelta))
+        val sinLetras = obraVuelta.copy(nombre = "!!!")
+        assertEquals("presupuesto-obra.pdf", nombreArchivoPresupuestoPdf(sinLetras))
     }
 }

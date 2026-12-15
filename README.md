@@ -44,13 +44,14 @@
    disyuntor, o tocá una térmica para resaltar sus ambientes en el plano. El tablero también sale en
    el PDF.
 7. **Resumen:** lo que hay en cada ambiente, en toda la obra, el **presupuesto estimado** (mano de
-   obra por día, materiales valorizados, `%` de ajuste y fecha de validez), la **lista automática de
-   materiales** (puntos + térmicas + disyuntores + caño y cable si cargaste el largo aproximado de
-   cada circuito, lista para compartir) y una lista buscable de los puntos con nota o foto (al tocar
-   uno saltás directo al plano con ese punto elegido y centrado). **Exportar plano en PDF** genera
-   un PDF con el dibujo, los puntos, la leyenda, los circuitos, el tablero, el resumen por ambiente
-   y (si lo activás) las fotos de los puntos al final; **Compartir resumen en texto** lo manda como
-   texto por WhatsApp o donde quieras.
+   obra por día, materiales valorizados, `%` de ajuste y fecha de validez, con **PDF de presupuesto**
+   aparte del plano y **Compartir presupuesto en texto** listo para mandar por WhatsApp), la **lista
+   automática de materiales** (puntos + térmicas + disyuntores + caño y cable si cargaste el largo
+   aproximado de cada circuito, lista para compartir) y una lista buscable de los puntos con nota o
+   foto (al tocar uno saltás directo al plano con ese punto elegido y centrado). **Exportar plano en
+   PDF** genera un PDF con el dibujo, los puntos, la leyenda, los circuitos, el tablero, el resumen
+   por ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en texto** lo
+   manda como texto por WhatsApp o donde quieras.
 8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto junto con los **materiales que lleva cada punto**, cargás los
    **precios** (valor por día de trabajo y precio de cada material) y hacés copias de seguridad.

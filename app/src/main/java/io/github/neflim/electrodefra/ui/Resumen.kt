@@ -45,6 +45,7 @@ import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.pesos
 import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.nucleo.textoMateriales
+import io.github.neflim.electrodefra.nucleo.textoPresupuesto
 import io.github.neflim.electrodefra.nucleo.textoResumen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -286,6 +287,8 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
 @Composable
 private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
     val c = colores
+    val contexto = LocalContext.current
+    val ambito = rememberCoroutineScope()
     val calc = obra.calcularPresupuesto(vm.libro.tipos, vm.libro.precios)
     val p = obra.presupuesto
     val diasInicial = remember(obra.id, p.diasTrabajo) {
@@ -295,6 +298,7 @@ private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
     var dias by remember(obra.id, p.diasTrabajo) { mutableStateOf(diasInicial) }
     var ajuste by remember(obra.id, p.ajustePorcentaje) { mutableStateOf(p.ajustePorcentaje.toString()) }
     var validoHasta by remember(obra.id, p.validoHasta) { mutableStateOf(formatearFecha(p.validoHasta)) }
+    var exportandoPdf by remember { mutableStateOf(false) }
     val cambioPendiente = dias != diasInicial || ajuste != p.ajustePorcentaje.toString() || validoHasta != formatearFecha(p.validoHasta)
     val guardar = { vm.guardarPresupuesto(dias, ajuste, validoHasta) }
 
@@ -381,6 +385,53 @@ private fun TarjetaPresupuesto(vm: ElectroViewModel, obra: Obra) {
                 if (calc.sinPrecio > 0) add("${calc.sinPrecio} ${if (calc.sinPrecio == 1) "material" else "materiales"}")
             }.joinToString(" y ")
             Nota("Falta cargar precio de $faltan en Ajustes → Precios.", color = c.aviso)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BotonPrincipal(
+                if (exportandoPdf) "Generando presupuesto…" else "PDF de presupuesto",
+                {
+                    if (exportandoPdf) return@BotonPrincipal
+                    if (cambioPendiente && !guardar()) return@BotonPrincipal
+                    val obraActual = vm.libro.obra(obra.id) ?: obra
+                    val tiposActuales = vm.libro.tipos
+                    val preciosActuales = vm.libro.precios
+                    exportandoPdf = true
+                    ambito.launch {
+                        try {
+                            val archivo = withContext(Dispatchers.IO) {
+                                exportarPresupuestoPdf(contexto, obraActual, tiposActuales, preciosActuales)
+                            }
+                            compartirPdf(
+                                contexto,
+                                archivo,
+                                "Presupuesto — ${obraActual.nombre}",
+                                "Compartir presupuesto en PDF",
+                            )
+                        } catch (e: Exception) {
+                            vm.mensaje = Mensaje("No se pudo generar el presupuesto en PDF: ${e.message}", true)
+                        } finally {
+                            exportandoPdf = false
+                        }
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                icono = Iconos.Documento,
+            )
+            Boton(
+                "Compartir presupuesto en texto",
+                {
+                    if (cambioPendiente && !guardar()) return@Boton
+                    val obraActual = vm.libro.obra(obra.id) ?: obra
+                    val enviar = Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Presupuesto — ${obraActual.nombre}")
+                        .putExtra(Intent.EXTRA_TEXT, obraActual.textoPresupuesto(vm.libro.tipos, vm.libro.precios))
+                    contexto.startActivity(Intent.createChooser(enviar, "Compartir presupuesto"))
+                },
+                Modifier.fillMaxWidth(),
+                icono = Iconos.Compartir,
+            )
         }
     }
 }
