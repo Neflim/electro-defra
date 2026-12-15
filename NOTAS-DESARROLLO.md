@@ -50,6 +50,16 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Identidad eléctrica y migración de UI:** se eliminaron los colores fijos de `Piezas.kt`, `App.kt`, `Obras.kt`, `Plano.kt`, `Circuitos.kt`, `Resumen.kt` y `Ajustes.kt`. Se agregó la insignia del rayo en el encabezado de `Obras.kt`, banda lateral de color estilo térmica DIN (`Tarjeta(..., banda = ...)`) en `Circuitos.kt` y `Resumen.kt`, números tabulares (`tnum`) en conteos, grilla técnica en claro/oscuro en `Plano.kt` y selector **Apariencia** en `Ajustes.kt`.
 - **Pruebas y docs:** `app/src/test/java/io/github/neflim/electrodefra/ui/TemaTest.kt` y `README.md`.
 
+### Tanda 2: dibujar más rápido
+- **Migrar `BasicTextField` a `TextFieldState` (`06642e8`):** `Campo` en `ui/Piezas.kt` migrado a `BasicTextField(state = ...)` manteniendo la firma y los filtros de entrada sin cambiar su comportamiento. Eliminó el aviso de *deprecated* en compilación.
+- **Paredes que se enganchan (`a033bb1`):** lógica pura en `nucleo/Enganche.kt` (`engancharAlMover` y `engancharAlRedimensionar`, recibiendo tolerancia en metros e ignorando los subambientes arrastrados). `Libro.moverAmbiente` agregó `redondearMedidas = true` para no perder enganches exactos a ambientes con medidas escritas a mano. En `ui/Plano.kt` usa ~12 dp convertidos a metros según el zoom y dibuja líneas guía punteadas ámbar al enganchar.
+- **Redimensionar desde las 4 esquinas (`f3512ca`):** en `ui/Plano.kt` se muestran y detectan los 4 tiradores de esquina al elegir un ambiente, con radio adaptativo para ambientes chicos en pantalla, fijando siempre la esquina opuesta y con enganche en los 4 bordes.
+- **Foto de fondo para calcar:**
+  - `nucleo/Modelo.kt` y `nucleo/Json.kt`: `VERSION_DATOS = 3`, `FondoPlano(archivo, x, y, metrosPorPixel)` con calibración de escala por dos puntos (`calibrar`) manteniendo quieto el punto medio, y operaciones `ponerFondo`, `moverFondo`, `calibrarFondo` y `quitarFondo`. Lectura retrocompatible de JSON v1 y v2.
+  - `Fondos.kt`: importa la foto desde Photo Picker (`PickVisualMedia`), corrige orientación EXIF con `android.media.ExifInterface` nativo, la achica a máx. 2000 px y la guarda atómicamente en `filesDir/fondos/<obraId>.jpg`. Borra el archivo local al quitar la foto o borrar la obra.
+  - `ElectroViewModel.kt`, `ui/Plano.kt`, `ui/Iconos.kt`, `ui/Ajustes.kt`: botón **Foto de fondo** arriba a la derecha del plano, dibujo debajo de la grilla con zoom/pan sincronizado, `PanelFondo` (mostrar/ocultar, opacidad con `Slider`, calibrar escala, mover foto, cambiar foto, quitar con confirmación), `PanelCalibracion` paso a paso (puntos A y B + metros reales) y aviso en Ajustes aclarando que la copia JSON no incluye las fotos.
+- **Pruebas y docs:** pruebas en `ObraTest.kt` para enganche, 4 esquinas, calibración de foto y JSON v2/v3; `README.md` actualizado.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -61,6 +71,7 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Colores de alto contraste en PDF:** sobre papel blanco A4 los textos de estado (verde/ámbar/rojo) y los bordes de ambientes usan versiones oscurecidas para leerse bien tanto en pantalla como impresos, manteniendo la paleta de 8 colores para los círculos de puntos y chips de circuitos.
 - **Códigos explícitos de `EstadoObra` en JSON:** guardar `"relevada"`, `"presupuestada"`, `"en_curso"`, `"terminada"` en vez de `enum.name` evita romper datos guardados si algún día se renombra un valor del enum. Compartir `VERSION_DATOS` entre `Modelo.kt` y `Json.kt` mantiene sincronizada la versión por defecto de `Libro` con la que devuelve `libroDesdeJson`.
 - **Tema visual guardado en `SharedPreferences` (no en `datos.json`):** el modo oscuro/claro es una preferencia de cada teléfono (como el brillo) y no un dato de obra; guardarlo en `SharedPreferences` evita subir innecesariamente `VERSION_DATOS` y evita que restaurar una copia pise la preferencia visual del otro celular. Arranque por defecto en `Automático` (sigue el sistema).
+- **Foto de fondo en `filesDir/fondos/<obraId>.jpg` y orientación EXIF nativa:** se usa `android.media.ExifInterface` del SDK (sin librerías externas) para que fotos tomadas con la cámara no queden giradas 90°, y `versionFondo` en el ViewModel fuerza la recarga del `ImageBitmap` al reemplazar la foto con el mismo nombre de archivo. La foto queda fuera del PDF exportado (solo sirve para calcar) y `opacidad`/`visible` viven en memoria del ViewModel para mantener liviano el JSON (solo archivo, posición y escala). Quitar la foto limpia el archivo físico y no entra en `Historial` para evitar deshacer hacia un archivo borrado.
 
 ---
 
@@ -73,8 +84,7 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 ### Pendiente para etapas futuras (no tocado en esta tanda)
 - Materiales automáticos y presupuesto (espera definición del electricista).
 - Tipo de circuito (luces/tomas/especial), vista de tablero y avisos reglamentarios por ambiente.
-- Foto de fondo para calcar un plano en papel, encastre automático de paredes y fotos por punto.
-- Aviso menor preexistente al compilar: `BasicTextField(value, onValueChange, ...)` en `ui/Piezas.kt` está marcado como deprecated en Compose BOM `2026.12.00` (conviene migrarlo a `TextFieldState` en una refactorización aparte si se actualiza Compose).
+- Fotos adjuntas por punto.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).

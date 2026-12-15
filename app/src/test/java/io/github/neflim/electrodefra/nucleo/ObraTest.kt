@@ -560,4 +560,85 @@ class ObraTest {
         assertEquals(3.0, lNuevo.obra(obra)!!.punto(punto)!!.x, 0.0)
         assertEquals(3.0, lNuevo.obra(obra)!!.punto(punto)!!.y, 0.0)
     }
+
+    @Test
+    fun fondoPlanoCalibracionEscalaYConservaCentro() {
+        val f = FondoPlano("6.jpg", x = 0.0, y = 0.0, metrosPorPixel = 0.01)
+        // Dos puntos separados 4 m en pantalla que en la realidad miden 2 m → mitad de escala, centro (4, 4) quieto.
+        val mitad = f.calibrar(2.0, 4.0, 6.0, 4.0, 2.0)
+        assertEquals(0.005, mitad.metrosPorPixel, 0.000001)
+        assertEquals(2.0, mitad.x, 0.0001)
+        assertEquals(2.0, mitad.y, 0.0001)
+
+        // Calibración en diagonal: distancia 5 m (triángulo 3-4-5) a 10 m reales → escala ×2.
+        val doble = mitad.calibrar(0.0, 0.0, 3.0, 4.0, 10.0)
+        assertEquals(0.01, doble.metrosPorPixel, 0.000001)
+    }
+
+    @Test(expected = Aviso::class)
+    fun calibracionConPuntosIgualesFalla() {
+        FondoPlano("6.jpg", 0.0, 0.0, 0.01).calibrar(2.0, 2.0, 2.0, 2.0, 3.0)
+    }
+
+    @Test(expected = Aviso::class)
+    fun calibracionConMedidaCeroFalla() {
+        FondoPlano("6.jpg", 0.0, 0.0, 0.01).calibrar(0.0, 0.0, 3.0, 0.0, 0.0)
+    }
+
+    @Test
+    fun ponerMoverCalibrarYQuitarFondoEnObraYJson() {
+        var (l, obra, _) = conObra()
+        val f = FondoPlano("$obra.jpg", 1.25, -0.5, 0.00625)
+        l = l.ponerFondo(obra, f)
+        assertEquals(f, l.obra(obra)!!.fondo)
+
+        l = l.moverFondo(obra, 2.0, 1.0)
+        assertEquals(2.0, l.obra(obra)!!.fondo!!.x, 0.0)
+        assertEquals(1.0, l.obra(obra)!!.fondo!!.y, 0.0)
+
+        l = l.calibrarFondo(obra, 2.0, 1.0, 6.0, 1.0, 8.0)
+        assertEquals(0.0125, l.obra(obra)!!.fondo!!.metrosPorPixel, 0.000001)
+
+        // Ida y vuelta por JSON v3 mantiene todos los decimales de la escala.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        val fVuelta = vuelta.obra(obra)!!.fondo!!
+        assertEquals("$obra.jpg", fVuelta.archivo)
+        assertEquals(0.0125, fVuelta.metrosPorPixel, 0.000001)
+
+        l = l.quitarFondo(obra)
+        assertNull(l.obra(obra)!!.fondo)
+    }
+
+    @Test
+    fun leeJsonVersionDosSinFondo() {
+        val jsonV2 = """
+            {
+              "version": 2,
+              "ultimoId": 7,
+              "tipos": [
+                {"id": 1, "nombre": "Térmica", "letra": "TM", "color": 1, "cuenta": false}
+              ],
+              "obras": [
+                {
+                  "id": 6,
+                  "nombre": "Obra v2",
+                  "direccion": "",
+                  "creada": "2026-12-15",
+                  "estado": "en_curso",
+                  "cliente": "Ana",
+                  "telefono": "11 1234",
+                  "ambientes": [],
+                  "circuitos": [{"id": 7, "nombre": "Circuito 1", "color": 0, "limite": 15}],
+                  "puntos": []
+                }
+              ]
+            }
+        """.trimIndent()
+        val libro = libroDesdeJson(jsonV2)
+        assertEquals(VERSION_DATOS, libro.version)
+        val o = libro.obras.single()
+        assertEquals(EstadoObra.EnCurso, o.estado)
+        assertNull(o.fondo)
+    }
 }

@@ -2,6 +2,7 @@ package io.github.neflim.electrodefra.nucleo
 
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToLong
 
 // Qué se guarda y cómo se cuenta. No sabe nada de Android, así se puede probar en la PC.
@@ -11,7 +12,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 2
+const val VERSION_DATOS = 3
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -109,6 +110,43 @@ enum class EstadoObra(val etiqueta: String, val codigo: String) {
     }
 }
 
+/** Foto de fondo de un plano en papel para calcar sobre la grilla. */
+data class FondoPlano(
+    /** Nombre del archivo dentro de `filesDir/fondos/`, por ejemplo `12.jpg`. */
+    val archivo: String,
+    /** Esquina superior izquierda de la foto, en metros del plano. */
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    /** Cuántos metros del plano representa cada píxel de la imagen guardada. */
+    val metrosPorPixel: Double = 0.01,
+) {
+    /**
+     * Ajusta la escala a partir de dos puntos tocados en el plano (en metros actuales) y la
+     * medida real entre ellos, dejando quieto el punto medio para que la foto no se escape.
+     */
+    fun calibrar(ax: Double, ay: Double, bx: Double, by: Double, metrosReales: Double): FondoPlano {
+        if (metrosReales.isNaN() || metrosReales < 0.05 || metrosReales > 500.0) {
+            throw Aviso("Escribí una medida real entre 0,05 m y 500 m")
+        }
+        val distActual = hypot(bx - ax, by - ay)
+        if (distActual < 0.001) {
+            throw Aviso("Tocá dos puntos separados sobre la foto para medir la escala")
+        }
+        val factor = metrosReales / distActual
+        val nuevaEscala = metrosPorPixel * factor
+        if (nuevaEscala < 0.00005 || nuevaEscala > 1.0) {
+            throw Aviso("Esa medida deja la foto demasiado grande o chica: revisá los puntos y el número")
+        }
+        val cx = (ax + bx) / 2.0
+        val cy = (ay + by) / 2.0
+        return copy(
+            x = cx - (cx - x) * factor,
+            y = cy - (cy - y) * factor,
+            metrosPorPixel = nuevaEscala,
+        )
+    }
+}
+
 /** Una casa o un trabajo. */
 data class Obra(
     val id: Long,
@@ -121,6 +159,8 @@ data class Obra(
     val ambientes: List<Ambiente> = emptyList(),
     val circuitos: List<Circuito> = emptyList(),
     val puntos: List<Punto> = emptyList(),
+    /** Foto del plano en papel para calcar (el archivo queda solo en este celular). */
+    val fondo: FondoPlano? = null,
 ) {
     fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
     fun circuito(id: Long?): Circuito? = circuitos.firstOrNull { it.id == id }
@@ -282,6 +322,25 @@ data class Libro(
     }
 
     fun borrarObra(id: Long): Libro = copy(obras = obras.filterNot { it.id == id })
+
+    // ---- Foto de fondo ----
+
+    fun ponerFondo(obraId: Long, fondo: FondoPlano): Libro =
+        conObra(obraId) { it.copy(fondo = fondo) }
+
+    fun moverFondo(obraId: Long, x: Double, y: Double): Libro = conObra(obraId) { o ->
+        val f = o.fondo ?: throw Aviso("Esta obra no tiene foto de fondo")
+        o.copy(fondo = f.copy(x = x, y = y))
+    }
+
+    fun calibrarFondo(obraId: Long, ax: Double, ay: Double, bx: Double, by: Double, metrosReales: Double): Libro =
+        conObra(obraId) { o ->
+            val f = o.fondo ?: throw Aviso("Esta obra no tiene foto de fondo")
+            o.copy(fondo = f.calibrar(ax, ay, bx, by, metrosReales))
+        }
+
+    fun quitarFondo(obraId: Long): Libro =
+        conObra(obraId) { it.copy(fondo = null) }
 
     // ---- Ambientes ----
 

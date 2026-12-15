@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -11,6 +13,7 @@ import io.github.neflim.electrodefra.nucleo.Almacen
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
 import io.github.neflim.electrodefra.nucleo.EstadoObra
+import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
@@ -22,6 +25,7 @@ import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
 import java.time.LocalDate
+import kotlin.math.max
 
 enum class Pantalla { Obras, Obra, Ajustes }
 
@@ -41,7 +45,14 @@ sealed interface Seleccion {
 
 /** Lo que se puede borrar. Borrar pide un segundo toque de confirmación. */
 data class Borrable(val tipo: Tipo, val id: Long) {
-    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto }
+    enum class Tipo { Obra, Ambiente, Punto, Circuito, TipoPunto, Fondo }
+}
+
+/** Paso actual al calibrar la escala de la foto de fondo con dos puntos. */
+sealed interface Calibracion {
+    data object PuntoA : Calibracion
+    data class PuntoB(val ax: Double, val ay: Double) : Calibracion
+    data class Medida(val ax: Double, val ay: Double, val bx: Double, val by: Double) : Calibracion
 }
 
 /** Mensaje del último movimiento. `momento` distingue dos iguales seguidos. */
@@ -135,6 +146,16 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     var modo by mutableStateOf<Modo>(Modo.Elegir)
     var seleccion by mutableStateOf<Seleccion?>(null)
+
+    /** Controles locales de la foto de fondo en el plano. */
+    var panelFondoAbierto by mutableStateOf(false)
+    var opacidadFondo by mutableFloatStateOf(0.55f)
+    var fondoVisible by mutableStateOf(true)
+    var moverFondoActivo by mutableStateOf(false)
+    var calibracion by mutableStateOf<Calibracion?>(null)
+    /** Sube al reemplazar o quitar la foto para recargar el Bitmap del mismo nombre de archivo. */
+    var versionFondo by mutableIntStateOf(0)
+        private set
 
     /** Últimos libros anteriores de la obra abierta, solo en memoria. */
     private var historial by mutableStateOf(Historial())
@@ -230,23 +251,32 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         if (obraId != id) {
             vista = Vista()
             historial = Historial()
+            fondoVisible = true
         }
         obraId = id
         pestana = Pestana.Plano
         modo = Modo.Elegir
         seleccion = null
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        calibracion = null
         ir(Pantalla.Obra)
     }
 
     fun irA(p: Pestana) {
         pestana = p
         aConfirmar = null
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        calibracion = null
         formCircuito.cerrar()
     }
 
     /** El botón «atrás» del teléfono. Devuelve `false` si no hay adónde volver. */
     fun volver(): Boolean {
         when {
+            pantalla == Pantalla.Obra && calibracion != null -> cancelarCalibracion()
+            pantalla == Pantalla.Obra && panelFondoAbierto -> cerrarPanelFondo()
             pantalla == Pantalla.Obra && seleccion != null -> seleccion = null
             pantalla == Pantalla.Obra && modo != Modo.Elegir -> modo = Modo.Elegir
             pantalla == Pantalla.Obra && pestana != Pestana.Plano -> irA(Pestana.Plano)
@@ -300,12 +330,98 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     fun elegirModo(m: Modo) {
         modo = if (modo == m) Modo.Elegir else m
         seleccion = null
+        cerrarPanelFondo()
+        calibracion = null
         aConfirmar = null
     }
 
     fun elegir(s: Seleccion?) {
         seleccion = s
+        if (s != null) cerrarPanelFondo()
         aConfirmar = null
+    }
+
+    // ---- Foto de fondo ----
+
+    fun abrirPanelFondo() {
+        seleccion = null
+        modo = Modo.Elegir
+        calibracion = null
+        aConfirmar = null
+        panelFondoAbierto = !panelFondoAbierto
+        if (!panelFondoAbierto) moverFondoActivo = false
+    }
+
+    fun cerrarPanelFondo() {
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        aConfirmar = null
+    }
+
+    /** Registra la foto recién importada en la obra, centrada en (cx, cy) con ~10 m en su lado mayor. */
+    fun aplicarFondoImportado(importado: FondoImportado, cx: Double, cy: Double) {
+        val id = obraId ?: return
+        val metrosPorPixel = 10.0 / max(importado.anchoPx, importado.altoPx).coerceAtLeast(1)
+        val anchoM = importado.anchoPx * metrosPorPixel
+        val altoM = importado.altoPx * metrosPorPixel
+        val fondo = FondoPlano(
+            archivo = importado.archivo,
+            x = cx - anchoM / 2.0,
+            y = cy - altoM / 2.0,
+            metrosPorPixel = metrosPorPixel,
+        )
+        if (modificar(registrarHistorial = true) { l -> l.ponerFondo(id, fondo) to "Foto cargada: usá «Calibrar escala» para darle la medida real" }) {
+            versionFondo++
+            fondoVisible = true
+            seleccion = null
+            modo = Modo.Elegir
+            calibracion = null
+            moverFondoActivo = false
+            panelFondoAbierto = true
+        }
+    }
+
+    fun moverFondo(x: Double, y: Double) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l -> l.moverFondo(id, x, y) to null }
+    }
+
+    fun iniciarCalibracion() {
+        if (obra?.fondo == null) return
+        fondoVisible = true
+        panelFondoAbierto = false
+        moverFondoActivo = false
+        seleccion = null
+        modo = Modo.Elegir
+        aConfirmar = null
+        calibracion = Calibracion.PuntoA
+    }
+
+    fun tocarCalibracion(mx: Double, my: Double) {
+        calibracion = when (val c = calibracion) {
+            Calibracion.PuntoA -> Calibracion.PuntoB(mx, my)
+            is Calibracion.PuntoB -> Calibracion.Medida(c.ax, c.ay, mx, my)
+            is Calibracion.Medida, null -> c
+        }
+    }
+
+    fun aplicarCalibracion(medidaTexto: String): Boolean {
+        val id = obraId ?: return false
+        val c = calibracion as? Calibracion.Medida ?: return false
+        val listo = modificar(registrarHistorial = true) { l ->
+            val metros = leerMetros(medidaTexto, "distancia")
+            l.calibrarFondo(id, c.ax, c.ay, c.bx, c.by, metros) to "Escala de la foto ajustada"
+        }
+        if (listo) calibracion = null
+        return listo
+    }
+
+    fun cancelarCalibracion() {
+        calibracion = null
+    }
+
+    fun avisarError(texto: String) {
+        error(texto)
     }
 
     /** Un ambiente nuevo en el centro de lo que se está viendo, ya elegido para acomodarlo. */
@@ -473,6 +589,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun borrar(que: Borrable) {
         val id = obraId
+        val archivoFondoABorrar = when (que.tipo) {
+            Borrable.Tipo.Obra -> libro.obra(que.id)?.fondo?.archivo
+            Borrable.Tipo.Fondo -> obra?.fondo?.archivo
+            else -> null
+        }
         val enObra = que.tipo == Borrable.Tipo.Ambiente || que.tipo == Borrable.Tipo.Punto || que.tipo == Borrable.Tipo.Circuito
         val listo = modificar(registrarHistorial = enObra) { l ->
             when (que.tipo) {
@@ -481,9 +602,14 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 Borrable.Tipo.Punto -> l.borrarPunto(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.Circuito -> l.borrarCircuito(id ?: return@modificar l to null, que.id)
                 Borrable.Tipo.TipoPunto -> l.borrarTipo(que.id)
-            } to "Borrado"
+                Borrable.Tipo.Fondo -> l.quitarFondo(id ?: return@modificar l to null)
+            } to if (que.tipo == Borrable.Tipo.Fondo) "Foto quitada" else "Borrado"
         }
         if (!listo) return
+        if (archivoFondoABorrar != null) {
+            borrarArchivoFondo(getApplication(), archivoFondoABorrar)
+            versionFondo++
+        }
         when (que.tipo) {
             Borrable.Tipo.Obra -> formObra.cerrar()
             Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> seleccion = null
@@ -491,6 +617,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             Borrable.Tipo.TipoPunto -> {
                 formTipo.cerrar()
                 if ((modo as? Modo.Poner)?.tipo == que.id) modo = Modo.Elegir
+            }
+            Borrable.Tipo.Fondo -> {
+                cerrarPanelFondo()
+                calibracion = null
             }
         }
     }
@@ -519,6 +649,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             seleccion = null
             modo = Modo.Elegir
             filtroEstado = null
+            panelFondoAbierto = false
+            moverFondoActivo = false
+            calibracion = null
+            versionFondo++
             historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)
         } catch (e: Aviso) {

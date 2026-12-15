@@ -83,6 +83,16 @@ private fun Obra.aJson(): JSONObject = JSONObject()
             },
         ),
     )
+    .put(
+        "fondo",
+        fondo?.let { f ->
+            JSONObject()
+                .put("archivo", f.archivo)
+                .put("x", cm(f.x))
+                .put("y", cm(f.y))
+                .put("escala", f.metrosPorPixel)
+        } ?: JSONObject.NULL,
+    )
 
 /** Lanza [Aviso] si el archivo es de una versión más nueva de la app. */
 fun libroDesdeJson(texto: String): Libro {
@@ -115,6 +125,16 @@ fun libroDesdeJson(texto: String): Libro {
             },
             puntos = o.getJSONArray("puntos").lista { p ->
                 Punto(p.getLong("id"), p.getLong("tipo"), p.getDouble("x"), p.getDouble("y"), p.longONull("circuito"), p.optString("nota"))
+            },
+            // En versiones 1 y 2 no existía foto de fondo: queda en `null`.
+            fondo = o.optJSONObject("fondo")?.let { f ->
+                val archivo = f.optString("archivo", "")
+                val escala = f.optDouble("escala", Double.NaN)
+                if (archivo.isNotBlank() && !escala.isNaN() && escala > 0.0) {
+                    FondoPlano(archivo, f.optDouble("x", 0.0), f.optDouble("y", 0.0), escala)
+                } else {
+                    null
+                }
             },
         )
     }

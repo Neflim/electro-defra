@@ -1,5 +1,8 @@
 package io.github.neflim.electrodefra.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +16,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,12 +51,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -59,14 +70,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.Borrable
+import io.github.neflim.electrodefra.Calibracion
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Modo
 import io.github.neflim.electrodefra.Seleccion
+import io.github.neflim.electrodefra.cargarBitmapFondo
+import io.github.neflim.electrodefra.importarFondo
 import io.github.neflim.electrodefra.nucleo.Ambiente
+import io.github.neflim.electrodefra.nucleo.Aviso
+import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.Punto
 import io.github.neflim.electrodefra.nucleo.detalle
@@ -74,9 +91,13 @@ import io.github.neflim.electrodefra.nucleo.engancharAlMover
 import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.redondear
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Qué parte del plano se ve. Un punto en metros (x, y) cae en la pantalla en
@@ -102,14 +123,19 @@ class Vista {
         escala = nueva
     }
 
-    /** Que entre todo lo dibujado, dejando lugar abajo para las herramientas. */
-    fun encuadrar(obra: Obra, tamano: IntSize, densidad: Float) {
+    /** Que entre todo lo dibujado (o la foto de fondo si aún no hay dibujo), dejando lugar abajo. */
+    fun encuadrar(obra: Obra, tamano: IntSize, densidad: Float, fondoPx: IntSize? = null) {
         val margen = 28f * densidad
         val abajo = 150f * densidad
         val ancho = tamano.width - 2 * margen
         val alto = tamano.height - margen - abajo
-        val xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
-        val ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+        var xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
+        var ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+        val f = obra.fondo
+        if (xs.isEmpty() && f != null && fondoPx != null) {
+            xs = listOf(f.x, f.x + fondoPx.width * f.metrosPorPixel)
+            ys = listOf(f.y, f.y + fondoPx.height * f.metrosPorPixel)
+        }
         if (xs.isEmpty() || ancho <= 0 || alto <= 0) {
             escala = 40f * densidad
             desplazamiento = Offset(tamano.width / 2f - 1.5f * escala, max(margen, (tamano.height - abajo) / 2f - 1.5f * escala))
@@ -155,6 +181,8 @@ private sealed interface Arrastre {
     ) : Arrastre
 
     data class DePunto(val id: Long, val x: Double, val y: Double) : Arrastre
+
+    data class DeFondo(val x: Double, val y: Double) : Arrastre
 }
 
 /** Cuál de las 4 esquinas de un ambiente se está arrastrando para cambiar su tamaño. */
@@ -166,24 +194,61 @@ private sealed interface Agarre {
     data class Tirador(val a: Ambiente, val esquina: Esquina) : Agarre
     data class MoverAmbiente(val a: Ambiente, val puntos: Set<Long>, val ambientes: Set<Long>) : Agarre
     data class MoverPunto(val p: Punto) : Agarre
+    data class MoverFondo(val fondo: FondoPlano) : Agarre
 }
 
 @Composable
 fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val vista = vm.vista
     val c = colores
+    val contexto = LocalContext.current
+    val ambito = rememberCoroutineScope()
     val densidad = LocalDensity.current.density
     var tamano by remember { mutableStateOf(IntSize.Zero) }
     var arrastre by remember { mutableStateOf<Arrastre?>(null) }
+    var bitmapFondo by remember { mutableStateOf<ImageBitmap?>(null) }
     val medidor = rememberTextMeasurer()
+
+    val elegirFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        ambito.launch {
+            try {
+                val importado = withContext(Dispatchers.IO) { importarFondo(contexto, obra.id, uri) }
+                val cx = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosX(tamano.width / 2f) else 0.0
+                val cy = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosY((tamano.height - 220 * densidad) / 2f) else 0.0
+                vm.aplicarFondoImportado(importado, cx, cy)
+            } catch (e: Aviso) {
+                vm.avisarError(e.message.orEmpty())
+            } catch (e: Exception) {
+                vm.avisarError("No se pudo cargar la foto: ${e.message}")
+            }
+        }
+    }
+    val abrirSelectorFoto = {
+        elegirFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    LaunchedEffect(obra.fondo?.archivo, vm.versionFondo) {
+        val archivo = obra.fondo?.archivo
+        bitmapFondo = if (archivo == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { cargarBitmapFondo(contexto, archivo) }
+        }
+    }
 
     // Lo que leen los gestos: siempre lo último, sin reiniciar el detector.
     val obraActual by rememberUpdatedState(obra)
     val seleccionActual by rememberUpdatedState(vm.seleccion)
     val modoActual by rememberUpdatedState(vm.modo)
+    val calibracionActual by rememberUpdatedState(vm.calibracion)
+    val moverFondoActual by rememberUpdatedState(vm.panelFondoAbierto && vm.moverFondoActivo)
 
     LaunchedEffect(tamano, obra.id) {
-        if (tamano != IntSize.Zero && vista.escala == 0f) vista.encuadrar(obra, tamano, densidad)
+        if (tamano != IntSize.Zero && vista.escala == 0f) {
+            val px = bitmapFondo?.let { IntSize(it.width, it.height) }
+            vista.encuadrar(obra, tamano, densidad, px)
+        }
     }
 
     val estados = obra.estados(vm.libro.tipos)
@@ -191,6 +256,12 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
 
     fun agarrar(pos: Offset): Agarre {
         val o = obraActual
+        // Durante la calibración se puede mover/hacer zoom al plano libremente antes de tocar los puntos.
+        if (calibracionActual != null) return Agarre.Fondo
+        if (moverFondoActual) {
+            val f = o.fondo
+            if (f != null) return Agarre.MoverFondo(f)
+        }
         when (val s = seleccionActual) {
             is Seleccion.DeAmbiente -> {
                 val a = o.ambiente(s.id) ?: return Agarre.Fondo
@@ -264,6 +335,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 )
             }
             is Agarre.MoverPunto -> Arrastre.DePunto(agarre.p.id, agarre.p.x + dx, agarre.p.y + dy)
+            is Agarre.MoverFondo -> Arrastre.DeFondo(agarre.fondo.x + dx, agarre.fondo.y + dy)
         }
     }
 
@@ -275,6 +347,11 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     fun alTocar(pos: Offset) {
         val mx = vista.aMetrosX(pos.x)
         val my = vista.aMetrosY(pos.y)
+        if (calibracionActual != null) {
+            vm.tocarCalibracion(mx, my)
+            return
+        }
+        if (moverFondoActual) return
         val p = puntoEn(pos)
         when {
             p != null -> vm.elegir(Seleccion.DePunto(p.id))
@@ -327,6 +404,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                                 when (val a = arrastre) {
                                     is Arrastre.DeAmbiente -> vm.moverAmbiente(a.id, a.x, a.y, a.ancho, a.alto, redondearMedidas = false)
                                     is Arrastre.DePunto -> vm.moverPunto(a.id, a.x, a.y)
+                                    is Arrastre.DeFondo -> vm.moverFondo(a.x, a.y)
                                     null -> Unit
                                 }
                                 arrastre = null
@@ -337,8 +415,10 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         ) {
             if (vista.escala == 0f) return@Canvas
             drawRect(c.planoFondo)
+            dibujarFondoPlano(vista, obra.fondo, bitmapFondo, vm.fondoVisible, vm.opacidadFondo, arrastre)
             dibujarGrilla(vista, c)
             dibujarPlano(vista, obra, vm, arrastre, pasados, medidor, c)
+            dibujarCalibracion(vista, vm.calibracion, medidor, c)
         }
 
         Column(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp)) {
@@ -361,11 +441,30 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val formaFlotante = RoundedCornerShape(12.dp)
+                    val tieneFoto = obra.fondo != null
+                    val colorFoto = when {
+                        vm.panelFondoAbierto || vm.calibracion != null -> c.acento
+                        tieneFoto && vm.fondoVisible -> c.aviso
+                        else -> c.textoSuave
+                    }
+                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
+                        BotonIcono(
+                            Iconos.Imagen,
+                            "Foto de fondo",
+                            { if (tieneFoto) vm.abrirPanelFondo() else abrirSelectorFoto() },
+                            color = colorFoto,
+                        )
+                    }
                     Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
                         BotonIcono(Iconos.Deshacer, "Deshacer", vm::deshacer, habilitado = vm.puedeDeshacer)
                     }
                     Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
-                        BotonIcono(Iconos.Encuadrar, "Encuadrar", { if (tamano != IntSize.Zero) vista.encuadrar(obra, tamano, densidad) })
+                        BotonIcono(Iconos.Encuadrar, "Encuadrar", {
+                            if (tamano != IntSize.Zero) {
+                                val px = bitmapFondo?.let { IntSize(it.width, it.height) }
+                                vista.encuadrar(obra, tamano, densidad, px)
+                            }
+                        })
                     }
                 }
             }
@@ -375,10 +474,15 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            when (val s = vm.seleccion) {
-                is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
-                is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
-                null -> Ayuda(vm, obra)
+            val cal = vm.calibracion
+            when {
+                cal != null -> PanelCalibracion(vm, cal)
+                vm.panelFondoAbierto && obra.fondo != null -> PanelFondo(vm, obra, bitmapFondo != null, abrirSelectorFoto)
+                else -> when (val s = vm.seleccion) {
+                    is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
+                    is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
+                    null -> Ayuda(vm, obra)
+                }
             }
             Herramientas(vm, alAgregarAmbiente = {
                 if (tamano != IntSize.Zero) {
@@ -394,6 +498,56 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
 }
 
 // ---- Dibujo ----
+
+private fun DrawScope.dibujarFondoPlano(
+    vista: Vista,
+    fondo: FondoPlano?,
+    imagen: ImageBitmap?,
+    visible: Boolean,
+    opacidad: Float,
+    arrastre: Arrastre?,
+) {
+    if (fondo == null || !visible || imagen == null) return
+    val ar = arrastre as? Arrastre.DeFondo
+    val fx = ar?.x ?: fondo.x
+    val fy = ar?.y ?: fondo.y
+    val topLeft = vista.aPantalla(fx, fy)
+    val anchoPx = (imagen.width * fondo.metrosPorPixel * vista.escala).roundToInt()
+    val altoPx = (imagen.height * fondo.metrosPorPixel * vista.escala).roundToInt()
+    if (anchoPx <= 0 || altoPx <= 0) return
+    drawImage(
+        image = imagen,
+        dstOffset = IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()),
+        dstSize = IntSize(anchoPx, altoPx),
+        alpha = opacidad.coerceIn(0.1f, 1f),
+    )
+}
+
+private fun DrawScope.dibujarCalibracion(
+    vista: Vista,
+    calibracion: Calibracion?,
+    medidor: TextMeasurer,
+    c: Colores,
+) {
+    val puntoA = when (calibracion) {
+        is Calibracion.PuntoB -> vista.aPantalla(calibracion.ax, calibracion.ay)
+        is Calibracion.Medida -> vista.aPantalla(calibracion.ax, calibracion.ay)
+        else -> null
+    } ?: return
+    val puntoB = (calibracion as? Calibracion.Medida)?.let { vista.aPantalla(it.bx, it.by) }
+    if (puntoB != null) {
+        drawLine(c.aviso, puntoA, puntoB, 2.5f * density)
+    }
+    fun marcaCal(pos: Offset, letra: String) {
+        val radio = 11 * density
+        drawCircle(c.planoFondo, radio + 2 * density, pos)
+        drawCircle(c.aviso, radio, pos)
+        val t = medidor.measure(letra, TextStyle(color = Negro, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+        drawText(t, topLeft = pos - Offset(t.size.width / 2f, t.size.height / 2f))
+    }
+    marcaCal(puntoA, "A")
+    if (puntoB != null) marcaCal(puntoB, "B")
+}
 
 private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores) {
     val escala = vista.escala
@@ -763,6 +917,104 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
             } else {
                 BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PanelFondo(
+    vm: ElectroViewModel,
+    obra: Obra,
+    imagenDisponible: Boolean,
+    alCambiarFoto: () -> Unit,
+) {
+    val c = colores
+    val b = Borrable(Borrable.Tipo.Fondo, obra.id)
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Titulo("Foto de fondo")
+                Nota(
+                    when {
+                        !imagenDisponible -> "El archivo de foto no está en este celular."
+                        vm.moverFondoActivo -> "Arrastrá sobre el plano para acomodar la foto."
+                        else -> "Usala debajo de la grilla para calcar el plano."
+                    },
+                    color = if (!imagenDisponible) c.aviso else c.gris,
+                )
+            }
+            BotonIcono(Iconos.Cerrar, "Cerrar", vm::cerrarPanelFondo)
+        }
+        if (imagenDisponible) {
+            Interruptor("Mostrar foto", "Ocultala para ver solo los ambientes", vm.fondoVisible) { vm.fondoVisible = it }
+            val estadoOpacidad = remember { SliderState(vm.opacidadFondo, 0, 0.15f..1f) }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Nota("Opacidad: ${(vm.opacidadFondo * 100).roundToInt()}%")
+                Slider(
+                    state = estadoOpacidad,
+                    onValueChange = {
+                        estadoOpacidad.value = it
+                        vm.opacidadFondo = it
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = c.acento,
+                        activeTrackColor = c.acento,
+                        inactiveTrackColor = c.rielBarra,
+                    ),
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (imagenDisponible) {
+                BotonPrincipal("Calibrar escala", vm::iniciarCalibracion)
+                Boton(
+                    if (vm.moverFondoActivo) "Dejar de mover" else "Mover foto",
+                    { vm.moverFondoActivo = !vm.moverFondoActivo },
+                    color = if (vm.moverFondoActivo) c.acento else c.texto,
+                )
+            }
+            Boton("Cambiar foto", alCambiarFoto)
+            BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+        }
+        if (vm.aConfirmar == b) {
+            Nota("Se quita la foto de esta obra. No se puede deshacer.", color = c.error)
+        }
+    }
+}
+
+@Composable
+private fun PanelCalibracion(vm: ElectroViewModel, cal: Calibracion) {
+    var distancia by remember(cal) { mutableStateOf("") }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Titulo("Calibrar escala de la foto")
+                Nota(
+                    when (cal) {
+                        Calibracion.PuntoA -> "1. Tocá el primer punto (A) de una medida conocida en la foto. Podés hacer zoom."
+                        is Calibracion.PuntoB -> "2. Ahora tocá el segundo punto (B) de esa misma medida."
+                        is Calibracion.Medida -> "3. Escribí cuántos metros reales hay entre A y B."
+                    },
+                )
+            }
+            BotonIcono(Iconos.Cerrar, "Cancelar calibración", vm::cancelarCalibracion)
+        }
+        if (cal is Calibracion.Medida) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Campo(
+                    distancia,
+                    { distancia = it },
+                    "Ej: 3,5",
+                    "fondo-medida",
+                    Modifier.weight(1f),
+                    numerico = true,
+                    alTerminar = { vm.aplicarCalibracion(distancia) },
+                )
+                BotonPrincipal("Aplicar", { vm.aplicarCalibracion(distancia) })
+            }
+        } else {
+            Boton("Cancelar", vm::cancelarCalibracion)
         }
     }
 }

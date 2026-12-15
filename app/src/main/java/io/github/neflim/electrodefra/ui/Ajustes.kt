@@ -88,7 +88,7 @@ fun PantallaAjustes(vm: ElectroViewModel) {
                         Boton("Guardar copia", { guardar.launch("electro-defra-${LocalDate.now()}.json") })
                         Boton("Restaurar", { restaurar.launch(arrayOf("application/json", "*/*")) })
                     }
-                    Nota("Restaurar reemplaza todo lo que hay por lo de la copia.")
+                    Nota("Restaurar reemplaza todo lo que hay por lo de la copia. Las fotos de fondo de los planos no se incluyen en la copia de seguridad.")
                 }
             }
             item {

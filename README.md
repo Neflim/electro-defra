@@ -24,8 +24,9 @@
    cualquiera de las 4 esquinas para cambiarle el tamaño (se acomoda de a 25 cm y las paredes se
    enganchan automáticamente a los bordes de otros ambientes). Con el lápiz le
    ponés nombre y medidas exactas, y con **Duplicar** lo copiás con sus puntos al lado. Con dos
-   dedos acercás y alejás. Arriba a la derecha tenés **Deshacer** (vuelve atrás hasta los últimos
-   30 cambios de la obra) y **Encuadrar**.
+   dedos acercás y alejás. Arriba a la derecha tenés **Foto de fondo** (para elegir la foto de un
+   plano en papel, calibrar su escala marcando dos puntos y calcarla debajo de la grilla con control
+   de opacidad), **Deshacer** (vuelve atrás hasta los últimos 30 cambios de la obra) y **Encuadrar**.
 3. **Circuito de cada ambiente:** tocá el ambiente y elegí el circuito. Los puntos que pongas
    adentro van a ese circuito.
 4. **Puntos:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y tocá el plano
@@ -53,9 +54,10 @@
 
 ## Dónde están los datos
 
-En la carpeta privada de la app, en un archivo `datos.json`. Antes del primer cambio de cada día
-se guarda una copia aparte. En **Ajustes → Copia de seguridad** podés guardar una copia (por
-ejemplo en Drive) y restaurarla en otro teléfono.
+En la carpeta privada de la app, en un archivo `datos.json` (y las fotos de fondo en `fondos/`).
+Antes del primer cambio de cada día se guarda una copia aparte. En **Ajustes → Copia de seguridad**
+podés guardar una copia (por ejemplo en Drive) y restaurarla en otro teléfono. La copia de seguridad
+en JSON no incluye las fotos de fondo.
 
 ## Compilar
 
