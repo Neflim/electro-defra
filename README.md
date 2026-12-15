@@ -36,6 +36,9 @@
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
    que sugiere límite de bocas y amperaje de la térmica (todo editable), y asignarlo a un disyuntor.
+   Además muestra **avisos** automáticos (toma en circuito de luces, luz en circuito de tomas, toma
+   especial en circuito común, térmica alta para el tipo o incoherencias con el disyuntor) que se
+   pueden ignorar por obra.
 6. **Tablero:** agregás los disyuntores con su amperaje y ves debajo sus térmicas en orden. Arrastrá
    desde los puntos de la derecha para reordenarlas, tocá el lápiz para cambiar amperaje o
    disyuntor, o tocá una térmica para resaltar sus ambientes en el plano. El tablero también sale en

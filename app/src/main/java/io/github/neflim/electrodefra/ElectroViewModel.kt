@@ -707,6 +707,16 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         modificar(registrarHistorial = true) { l -> l.reordenarCircuitos(id, idsEnOrden) to null }
     }
 
+    fun ignorarAviso(clave: String) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l -> l.ignorarAviso(id, clave) to "Aviso ignorado para esta obra" }
+    }
+
+    fun reactivarAviso(clave: String) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l -> l.reactivarAviso(id, clave) to "Aviso vuelto a mostrar" }
+    }
+
     // ---- Circuitos ----
 
     fun nuevoCircuito() {

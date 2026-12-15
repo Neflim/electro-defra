@@ -20,6 +20,7 @@ import io.github.neflim.electrodefra.nucleo.FotoParaPdf
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.ResumenAmbiente
 import io.github.neflim.electrodefra.nucleo.TipoPunto
+import io.github.neflim.electrodefra.nucleo.avisosActivos
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.encuadrarPlano
 import io.github.neflim.electrodefra.nucleo.fotosParaPdf
@@ -120,6 +121,7 @@ private class EscritorPdf(
         dibujarLeyenda()
         dibujarCircuitos()
         dibujarTablero()
+        dibujarAvisos()
         dibujarResumenAmbientes()
         dibujarTotales()
         if (incluirFotos) dibujarFotosPuntos()
@@ -501,6 +503,30 @@ private class EscritorPdf(
             }
         }
         y += altoBloque + 6f
+    }
+
+    private fun dibujarAvisos() {
+        val avisos = obra.avisosActivos(tipos)
+        if (avisos.isEmpty()) return
+        asegurarEspacio(44f)
+        canvas!!.drawText("AVISOS", MARGEN, y + 9f, pSeccion)
+        y += 16f
+        val pTitAviso = paintTexto(9f, COLOR_AMBAR, negrita = true)
+        for (a in avisos) {
+            val alto = 28f
+            asegurarEspacio(alto + 4f)
+            val c = canvas!!
+            val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + alto)
+            pRelleno.color = 0xFFFFFBEB.toInt()
+            c.drawRoundRect(rect, 4f, 4f, pRelleno)
+            pTrazo.color = COLOR_AMBAR
+            pTrazo.strokeWidth = 0.7f
+            c.drawRoundRect(rect, 4f, 4f, pTrazo)
+            c.drawText(truncar(a.titulo, pTitAviso, ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 11f, pTitAviso)
+            c.drawText(truncar(a.detalle, pChico, ANCHO_UTIL - 16f), rect.left + 8f, rect.top + 22f, pChico)
+            y += alto + 5f
+        }
+        y += 6f
     }
 
     private fun dibujarResumenAmbientes() {

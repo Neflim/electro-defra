@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 5
+const val VERSION_DATOS = 6
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -204,6 +204,8 @@ data class Obra(
     val puntos: List<Punto> = emptyList(),
     /** Foto del plano en papel para calcar (el archivo queda solo en este celular). */
     val fondo: FondoPlano? = null,
+    /** Claves de avisos que la persona decidió ignorar en esta obra. */
+    val avisosIgnorados: Set<String> = emptySet(),
 ) {
     fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
     fun disyuntor(id: Long?): Disyuntor? = disyuntores.firstOrNull { it.id == id }
@@ -409,6 +411,14 @@ data class Libro(
 
     fun quitarFondo(obraId: Long): Libro =
         conObra(obraId) { it.copy(fondo = null) }
+
+    // ---- Avisos ignorados ----
+
+    fun ignorarAviso(obraId: Long, clave: String): Libro =
+        conObra(obraId) { it.copy(avisosIgnorados = it.avisosIgnorados + clave) }
+
+    fun reactivarAviso(obraId: Long, clave: String): Libro =
+        conObra(obraId) { it.copy(avisosIgnorados = it.avisosIgnorados - clave) }
 
     // ---- Ambientes ----
 

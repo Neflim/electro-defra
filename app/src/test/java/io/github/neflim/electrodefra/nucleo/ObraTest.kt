@@ -936,4 +936,100 @@ class ObraTest {
         assertNull(l.obra(obra)!!.circuito(c2)!!.disyuntor)
         assertEquals(d2, l.obra(obra)!!.circuito(c3)!!.disyuntor)
     }
+
+    @Test
+    fun avisoTomaEnCircuitoDeLuces() {
+        var (l, obra, c1) = conObra()
+        l = l.cambiarCircuito(obra, c1, "Luces PB", 0, 15, TipoCircuito.Luces, 10)
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Baño", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, toma, 1.0, 1.0)
+        l = l.agregarPunto(obra, luz, 2.0, 2.0)
+
+        val avisos = avisosTomaEnCircuitoDeLuces(l.obra(obra)!!, l.tipos)
+        assertEquals(1, avisos.size)
+        assertTrue(avisos.single().titulo, avisos.single().titulo.contains("Toma en Baño"))
+        assertTrue(avisos.single().titulo, avisos.single().titulo.contains("Luces"))
+    }
+
+    @Test
+    fun avisoLuzEnCircuitoDeTomas() {
+        var (l, obra, c1) = conObra()
+        l = l.cambiarCircuito(obra, c1, "Tomas PB", 2, 15, TipoCircuito.Tomas, 16)
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, luz, 1.0, 1.0)
+        l = l.agregarPunto(obra, luz, 2.0, 2.0)
+
+        val avisos = avisosLuzEnCircuitoDeTomas(l.obra(obra)!!, l.tipos)
+        assertEquals(1, avisos.size)
+        assertTrue(avisos.single().titulo, avisos.single().titulo.contains("2 Luces en Cocina"))
+    }
+
+    @Test
+    fun avisoTomaEspecialEnCircuitoComunNoDuplicaConLuces() {
+        val tomaEspecial = 5L
+        var (l, obra, c1) = conObra()
+        l = l.cambiarCircuito(obra, c1, "Luces", 0, 15, TipoCircuito.Luces, 10)
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        l = l.cambiarAmbiente(obra, l.ultimoId, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, tomaEspecial, 1.0, 1.0)
+
+        val o = l.obra(obra)!!
+        assertTrue(avisosTomaEnCircuitoDeLuces(o, l.tipos).isEmpty())
+        val especiales = avisosTomaEspecialEnCircuitoComun(o, l.tipos)
+        assertEquals(1, especiales.size)
+        assertTrue(especiales.single().titulo, especiales.single().titulo.contains("Toma especial en Cocina"))
+
+        // Si se pasa a un circuito Especial, el aviso desaparece.
+        l = l.agregarCircuito(obra, "Aire", 4, 1, TipoCircuito.Especial, 20)
+        val cEsp = l.ultimoId
+        l = l.cambiarPunto(obra, o.puntos.single().id, tomaEspecial, cEsp, "")
+        assertTrue(avisosTomaEspecialEnCircuitoComun(l.obra(obra)!!, l.tipos).isEmpty())
+    }
+
+    @Test
+    fun avisoTermicaDesproporcionada() {
+        var (l, obra, c1) = conObra()
+        l = l.cambiarCircuito(obra, c1, "Luces", 0, 15, TipoCircuito.Luces, 20) // > 16 A
+        l = l.agregarCircuito(obra, "Tomas", 2, 15, TipoCircuito.Tomas, 25) // > 20 A
+        l = l.agregarCircuito(obra, "Aire", 4, 1, TipoCircuito.Especial, 32) // Especial: ok
+
+        val avisos = avisosTermicaDesproporcionada(l.obra(obra)!!)
+        assertEquals(2, avisos.size)
+        assertTrue(avisos.any { it.titulo.contains("Luces") && it.titulo.contains("20 A") })
+        assertTrue(avisos.any { it.titulo.contains("Tomas") && it.titulo.contains("25 A") })
+    }
+
+    @Test
+    fun avisoTableroDisyuntorEIgnorarPersisteEnJson() {
+        var (l, obra, c1) = conObra()
+        // Sin disyuntores cargados todavía, no dispara aviso de «sin disyuntor».
+        assertTrue(avisosTableroDisyuntor(l.obra(obra)!!).isEmpty())
+
+        l = l.agregarDisyuntor(obra, "Disyuntor 1", 25)
+        val d1 = l.ultimoId
+        l = l.cambiarCircuito(obra, c1, "Aire", 4, 1, TipoCircuito.Especial, 32, d1) // 32 A > 25 A
+        l = l.agregarCircuito(obra, "Tomas", 2, 15, TipoCircuito.Tomas, 16, null) // sin disyuntor
+
+        val avisos = avisosTableroDisyuntor(l.obra(obra)!!)
+        assertEquals(2, avisos.size)
+        assertTrue(avisos.any { it.clave.startsWith("termica-supera-disyuntor:") })
+        assertTrue(avisos.any { it.clave.startsWith("sin-disyuntor:") })
+
+        // Ignorar uno lo saca de activos y lo pasa a ocultos; persiste ida y vuelta en JSON v6.
+        val clave = avisos.first().clave
+        l = l.ignorarAviso(obra, clave)
+        assertEquals(1, l.obra(obra)!!.avisosActivos(l.tipos).size)
+        assertEquals(1, l.obra(obra)!!.avisosOcultos(l.tipos).size)
+
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        assertTrue(clave in vuelta.obra(obra)!!.avisosIgnorados)
+        assertEquals(1, vuelta.obra(obra)!!.avisosActivos(vuelta.tipos).size)
+
+        // Reactivar lo vuelve a mostrar.
+        l = vuelta.reactivarAviso(obra, clave)
+        assertEquals(2, l.obra(obra)!!.avisosActivos(l.tipos).size)
+    }
 }

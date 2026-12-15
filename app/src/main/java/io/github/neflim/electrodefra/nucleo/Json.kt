@@ -114,6 +114,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                 .put("escala", f.metrosPorPixel)
         } ?: JSONObject.NULL,
     )
+    .put("avisosIgnorados", JSONArray(avisosIgnorados.sorted()))
 
 /** Lanza [Aviso] si el archivo es de una versión más nueva de la app. */
 fun libroDesdeJson(texto: String): Libro {
@@ -186,6 +187,10 @@ fun libroDesdeJson(texto: String): Libro {
                     null
                 }
             },
+            // En versiones 1..5 no existían avisos ignorados: queda vacío.
+            avisosIgnorados = o.optJSONArray("avisosIgnorados")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }.toSet()
+            }.orEmpty(),
         )
     }
     // Por si el archivo se armó a mano: que ningún id nuevo choque con uno existente.

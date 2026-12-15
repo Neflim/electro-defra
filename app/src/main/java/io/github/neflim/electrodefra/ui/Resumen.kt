@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.avisosActivos
+import io.github.neflim.electrodefra.nucleo.avisosOcultos
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
@@ -121,6 +123,9 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
                 val superficie = obra.ambientes.sumOf { it.superficie }
                 if (superficie > 0) Nota("Superficie dibujada: ${"%.1f".format(superficie).replace('.', ',')} m²")
             }
+        }
+        if (obra.avisosActivos(tipos).isNotEmpty() || obra.avisosOcultos(tipos).isNotEmpty()) {
+            item { TarjetaAvisos(vm, obra) }
         }
         if (todosDestacados.isNotEmpty()) {
             item {

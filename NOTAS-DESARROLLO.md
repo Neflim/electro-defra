@@ -76,6 +76,21 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
   - `ElectroViewModel.kt`, `ui/Resumen.kt`, `ui/Plano.kt`: tarjeta buscable en Resumen; al tocar un punto llama `vm.irAlPunto(id)` y `Vista.centrarEn` centra el punto arriba del `PanelPunto` con zoom cómodo.
 - **Pruebas y docs:** pruebas en `ObraTest.kt` para fotos por punto, duplicado sin fotos, JSON v3/v4, ZIP ida y vuelta + respaldo previo + rechazo de ZIP malicioso, orden de fotos en PDF y búsqueda de puntos; `README.md` actualizado.
 
+### Tanda 4: tipo de circuito, tablero y avisos (v0.2.1 → v0.3.0)
+- **Tipo de circuito y amperaje (`42b293d`):**
+  - `nucleo/Modelo.kt` y `nucleo/Json.kt`: `TipoCircuito` (*Luces* 15 bocas / 10 A, *Tomas* 15 / 16 A, *Especial* 12 / 20 A) y `Circuito.amperaje` (ambos opcionales para mantener circuitos viejos como «Sin tipo»). `VERSION_DATOS` subió a 5 (retrocompatible con v1..v4).
+  - `ElectroViewModel.kt`, `ui/Circuitos.kt`, `nucleo/Texto.kt`, `ui/PdfPlano.kt`: sugerencia automática de límite y térmica al crear un circuito (todo editable) y visualización en tarjetas, texto y PDF.
+- **Tablero (`9e01fbf`, publicado en `0.2.1`):**
+  - `nucleo/Modelo.kt` y `nucleo/Json.kt`: `Disyuntor(id, nombre, amperaje)` (se agregan a mano, no vienen automáticos), `Circuito.disyuntor` y `reordenarCircuitos`.
+  - `ui/Tablero.kt`, `ui/App.kt`, `ui/Circuitos.kt`, `ui/Iconos.kt`, `ElectroViewModel.kt`: cuarta pestaña **Tablero** con cada disyuntor y sus térmicas debajo (y bloque «Sin disyuntor asignado»), reordenamiento arrastrando desde el ícono vertical de la derecha, edición inline para cambiar amperaje o mover la térmica a otro disyuntor, y resaltado + encuadre de ambientes/puntos en `ui/Plano.kt` al tocar una térmica.
+  - `ui/PdfPlano.kt`: sección **TABLERO** con disyuntores y orden de térmicas.
+- **Avisos (cierre de etapa `0.3.0`):**
+  - `nucleo/Avisos.kt`: 5 funciones puras (`avisosTomaEnCircuitoDeLuces`, `avisosLuzEnCircuitoDeTomas`, `avisosTomaEspecialEnCircuitoComun`, `avisosTermicaDesproporcionada` y `avisosTableroDisyuntor`).
+  - `nucleo/Modelo.kt` y `nucleo/Json.kt`: `VERSION_DATOS = 6`, `Obra.avisosIgnorados`, `ignorarAviso` y `reactivarAviso` (retrocompatible con v1..v5).
+  - `ui/Circuitos.kt`, `ui/Resumen.kt`, `ui/App.kt`, `nucleo/Texto.kt`, `ui/PdfPlano.kt`: `TarjetaAvisos` reutilizable en Circuitos y Resumen con botón «Ignorar» y opción «Ver ignorados» para reactivarlos; los avisos activos también aparecen en el resumen de texto, en el PDF y en el indicador de alerta de la barra inferior.
+- **Duplicar subambientes:** el electricista confirmó mantener el comportamiento actual (conservar el circuito heredado del sector y sus datos), sin cambios de código necesarios.
+- **Pruebas y docs:** pruebas unitarias de cada regla pura de avisos, disyuntores, reorden, tipo de circuito y JSON v4/v5/v6 en `ObraTest.kt`; `README.md` actualizado.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -90,18 +105,19 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Foto de fondo en `filesDir/fondos/<obraId>.jpg` y orientación EXIF nativa:** se usa `android.media.ExifInterface` del SDK (sin librerías externas) para que fotos tomadas con la cámara no queden giradas 90°, y `versionFondo` en el ViewModel fuerza la recarga del `ImageBitmap` al reemplazar la foto con el mismo nombre de archivo. La foto queda fuera del PDF exportado (solo sirve para calcar) y `opacidad`/`visible` viven en memoria del ViewModel para mantener liviano el JSON (solo archivo, posición y escala). Quitar la foto limpia el archivo físico y no entra en `Historial` para evitar deshacer hacia un archivo borrado.
 - **Fotos por punto con `TakePicture` sin permiso `CAMERA`:** al delegar la foto a la app de cámara del sistema vía `FileProvider` (`cacheDir/camara/`), no hace falta declarar ni pedir permiso runtime `CAMERA`. Guardar el archivo temporal en el ViewModel evita perder la captura si la cámara rota la pantalla. Al borrar una foto o un punto con fotos no se apila el paso en `Historial` para que deshacer nunca apunte a un `.jpg` borrado.
 - **Copia `.zip` detectada por contenido y con respaldo previo completo:** `Almacen.restaurar(InputStream)` lee los primeros bytes (`PK`) en vez de confiar en extensión o MIME (que Drive/WhatsApp pueden cambiar), extrae en carpeta temporal validando `datos.json` antes de tocar los archivos reales y guarda un `antes-de-restaurar-*.zip` completo antes de pisar.
+- **Tablero como cuarta pestaña y disyuntores manuales:** se implementó como pestaña separada (**Tablero**) siguiendo el orden de `Obra.circuitos` (sin campo duplicado de índice) y moviendo térmicas entre disyuntores al editarlas; queda anotado como alternativa a evaluar a futuro una versión integrada arriba/abajo dentro de Circuitos.
+- **Claves estables en avisos y sin falsos positivos:** cada `AvisoObra` usa una clave determinista (`regla:circuito:ambiente:tipo`) para poder ignorarlo y persistirlo por obra. `avisosTableroDisyuntor` solo advierte sobre circuitos sin disyuntor cuando la obra ya tiene al menos un disyuntor cargado, para no molestar en obras que no usan esa función. `avisosTomaEnCircuitoDeLuces` excluye tomas especiales (las cubre `avisosTomaEspecialEnCircuitoComun`) para no duplicar avisos sobre el mismo punto.
 
 ---
 
 ## 3. Pendiente, a confirmar y problemas encontrados
 
 ### A confirmar / revisar con el electricista
-- **Duplicar un subambiente que heredaba circuito de un sector:** confirmar si prefiere que la copia conserve ese circuito asignado (comportamiento actual) o que quede en `null` (sin circuito) para asignarlo a mano después.
-- **Pruebas visuales en celular real:** las 26 pruebas del núcleo y `assembleRelease` pasan, pero conviene probar en teléfono el PDF compartido por WhatsApp/visor PDF (tamaños de texto, planos con muchos ambientes/puntos y paginación de 2+ páginas) y el tacto de los botones **Deshacer** y **Duplicar** en el plano.
+- **Pruebas visuales en celular real:** validar en campo el PDF con fotos y tablero, el reordenamiento por arrastre en Tablero y el tacto de los controles en ambos temas (claro/oscuro). *(Confirmado por el electricista: duplicar un subambiente conserva el circuito heredado del sector tal como quedó implementado.)*
 
 ### Pendiente para etapas futuras (no tocado en esta tanda)
 - Materiales automáticos y presupuesto (espera definición del electricista).
-- Tipo de circuito (luces/tomas/especial), vista de tablero y avisos reglamentarios por ambiente.
+- Evaluar a futuro una variante visual del **Tablero** integrado arriba/abajo dentro de la pestaña **Circuitos** para compararla con la cuarta pestaña actual.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).

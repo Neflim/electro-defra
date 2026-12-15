@@ -147,6 +147,14 @@ fun Obra.textoResumen(tipos: List<TipoPunto>): String = buildString {
     if (sueltos.isNotEmpty()) {
         appendLine("⚠️ ${sueltos.size} ${if (sueltos.size == 1) "boca" else "bocas"} sin circuito")
     }
+    val avisos = avisosActivos(tipos)
+    if (avisos.isNotEmpty()) {
+        appendLine()
+        appendLine("AVISOS")
+        for (a in avisos) {
+            appendLine("⚠️ ${a.titulo}")
+        }
+    }
     appendLine()
     appendLine("AMBIENTES")
     for (r in resumenPorAmbiente()) {

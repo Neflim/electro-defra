@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
 import io.github.neflim.electrodefra.Pantalla
 import io.github.neflim.electrodefra.Pestana
+import io.github.neflim.electrodefra.nucleo.avisosActivos
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,7 +100,13 @@ fun App(vm: ElectroViewModel) {
             }
             // Con el teclado abierto la barra solo quitaría lugar.
             if (vm.errorDeCarga == null && vm.pantalla == Pantalla.Obra && obra != null && !WindowInsets.isImeVisible) {
-                Barra(vm, alerta = obra.pasados(vm.libro.tipos) > 0 || obra.sinCircuito(vm.libro.tipos).isNotEmpty())
+                val tipos = vm.libro.tipos
+                Barra(
+                    vm,
+                    alerta = obra.pasados(tipos) > 0 ||
+                        obra.sinCircuito(tipos).isNotEmpty() ||
+                        obra.avisosActivos(tipos).isNotEmpty(),
+                )
             }
             }
             val foto = vm.fotoAbierta
