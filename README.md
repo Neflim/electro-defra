@@ -20,7 +20,8 @@
 1. **Nueva obra:** el nombre (por ejemplo, el del cliente) y, si querés, la dirección.
 2. **Plano:** tocá **Ambiente** y aparece un rectángulo. Arrastralo para moverlo y arrastrá la
    esquina de abajo a la derecha para cambiarle el tamaño (se acomoda de a 25 cm). Con el lápiz le
-   ponés nombre y medidas exactas. Con dos dedos acercás y alejás.
+   ponés nombre y medidas exactas. Con dos dedos acercás y alejás. Arriba a la derecha tenés
+   **Deshacer** (vuelve atrás hasta los últimos 30 cambios de la obra) y **Encuadrar**.
 3. **Circuito de cada ambiente:** tocá el ambiente y elegí el circuito. Los puntos que pongas
    adentro van a ese circuito.
 4. **Puntos:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y tocá el plano

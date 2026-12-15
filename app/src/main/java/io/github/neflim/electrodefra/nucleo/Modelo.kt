@@ -22,6 +22,9 @@ const val LADO_MINIMO = 0.5
 /** Lo más grande, para que un número mal escrito no deje un plano gigante. */
 const val LADO_MAXIMO = 100.0
 
+/** Cuántos cambios se guardan en memoria para deshacer en la obra abierta. */
+const val LIMITE_HISTORIAL = 30
+
 /**
  * Una clase de punto: toma, luz, térmica… Cada una con su color y una letra,
  * porque con el sol en la pantalla los colores solos se confunden.
@@ -386,6 +389,27 @@ data class Libro(
         if (tipos.any { it.id != id && it.letra.equals(l, ignoreCase = true) }) {
             throw Aviso("La letra «${l.uppercase()}» ya la usa otro tipo")
         }
+    }
+}
+
+/** Pila de libros anteriores para deshacer los últimos cambios de la obra abierta. */
+data class Historial(
+    val pasos: List<Libro> = emptyList(),
+    val maximo: Int = LIMITE_HISTORIAL,
+) {
+    val puedeDeshacer: Boolean get() = pasos.isNotEmpty()
+
+    /** Guarda [anterior] solo si [nuevo] realmente cambió algo. */
+    fun registrar(anterior: Libro, nuevo: Libro): Historial {
+        if (nuevo == anterior) return this
+        val lista = pasos + anterior
+        return copy(pasos = if (lista.size > maximo) lista.drop(lista.size - maximo) else lista)
+    }
+
+    /** Devuelve el último libro guardado y el historial restante, o `null` si no hay nada. */
+    fun deshacer(): Pair<Libro, Historial>? {
+        if (pasos.isEmpty()) return null
+        return pasos.last() to copy(pasos = pasos.dropLast(1))
     }
 }
 

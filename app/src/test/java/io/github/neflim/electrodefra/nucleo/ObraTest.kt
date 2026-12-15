@@ -242,4 +242,41 @@ class ObraTest {
     fun versionMasNueva() {
         libroDesdeJson("""{"version": 99, "obras": []}""")
     }
+
+    @Test
+    fun historialDeshaceEnOrdenYRespetaLimite() {
+        var (l, obra, _) = conObra()
+        var h = Historial()
+        assertFalse(h.puedeDeshacer)
+        assertNull(h.deshacer())
+
+        // 35 cambios seguidos: solo quedan los últimos 30.
+        repeat(35) { i ->
+            val nuevo = l.agregarPunto(obra, toma, i.toDouble(), 0.0)
+            h = h.registrar(l, nuevo)
+            l = nuevo
+        }
+        assertTrue(h.puedeDeshacer)
+        assertEquals(LIMITE_HISTORIAL, h.pasos.size)
+
+        var deshechos = 0
+        while (h.puedeDeshacer) {
+            val (anterior, resto) = h.deshacer()!!
+            deshechos++
+            assertEquals(35 - deshechos, anterior.obra(obra)!!.puntos.size)
+            h = resto
+        }
+        assertEquals(30, deshechos)
+        assertNull(h.deshacer())
+    }
+
+    @Test
+    fun historialIgnoraCambiosVacios() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5)
+        val id = l.ultimoId
+        val igual = l.moverAmbiente(obra, id, 0.05, 0.05, 3.0, 3.0)
+        val h = Historial().registrar(l, igual)
+        assertFalse(h.puedeDeshacer)
+    }
 }

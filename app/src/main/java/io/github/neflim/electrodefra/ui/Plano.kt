@@ -310,8 +310,16 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                         Chip(color(e.circuito.color), "${e.circuito.nombre}  ${e.bocas}/${e.circuito.limite}", colorDeConteo(e.bocas, e.circuito.limite))
                     }
                 }
-                Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
-                    BotonIcono(Iconos.Encuadrar, "Encuadrar", { if (tamano != IntSize.Zero) vista.encuadrar(obra, tamano, densidad) })
+                Row(
+                    Modifier.padding(start = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
+                        BotonIcono(Iconos.Deshacer, "Deshacer", vm::deshacer, habilitado = vm.puedeDeshacer)
+                    }
+                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC141414))) {
+                        BotonIcono(Iconos.Encuadrar, "Encuadrar", { if (tamano != IntSize.Zero) vista.encuadrar(obra, tamano, densidad) })
+                    }
                 }
             }
         }

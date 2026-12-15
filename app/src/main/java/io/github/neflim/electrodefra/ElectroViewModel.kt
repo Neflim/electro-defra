@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import io.github.neflim.electrodefra.nucleo.Almacen
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
+import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
@@ -115,6 +116,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     var modo by mutableStateOf<Modo>(Modo.Elegir)
     var seleccion by mutableStateOf<Seleccion?>(null)
 
+    /** Últimos libros anteriores de la obra abierta, solo en memoria. */
+    private var historial by mutableStateOf(Historial())
+    val puedeDeshacer: Boolean get() = historial.puedeDeshacer
+
     val formObra = FormObra()
     val formCircuito = FormCircuito()
     val formTipo = FormTipo()
@@ -134,14 +139,20 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         mensaje = Mensaje(texto, true)
     }
 
-    /** Aplica un cambio y lo guarda. Si algo falla, no cambia nada. */
-    private fun modificar(cambio: (Libro) -> Pair<Libro, String?>): Boolean {
+    /**
+     * Aplica un cambio y lo guarda. Si algo falla, no cambia nada.
+     * Con [registrarHistorial] guarda el estado anterior para poder deshacer en la obra abierta;
+     * los cambios globales (obras o tipos) vacían el historial para no pisarlos al deshacer.
+     */
+    private fun modificar(registrarHistorial: Boolean = false, cambio: (Libro) -> Pair<Libro, String?>): Boolean {
         aConfirmar = null
         if (errorDeCarga != null) return false
         return try {
-            val (nuevo, texto) = cambio(libro)
+            val anterior = libro
+            val (nuevo, texto) = cambio(anterior)
             almacen.guardar(nuevo)
             libro = nuevo
+            historial = if (registrarHistorial) historial.registrar(anterior, nuevo) else Historial()
             if (texto != null) mensaje = Mensaje(texto, false)
             true
         } catch (e: Aviso) {
@@ -151,6 +162,37 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             error("No se pudo guardar: ${e.message}")
             false
         }
+    }
+
+    /** Vuelve atrás el último cambio de la obra abierta. */
+    fun deshacer() {
+        aConfirmar = null
+        if (errorDeCarga != null) return
+        val (anterior, resto) = historial.deshacer() ?: return
+        try {
+            almacen.guardar(anterior)
+            libro = anterior
+            historial = resto
+            ajustarSeleccion()
+            mensaje = Mensaje("Cambio deshecho", false)
+        } catch (e: java.io.IOException) {
+            error("No se pudo guardar: ${e.message}")
+        }
+    }
+
+    /** Si lo elegido dejó de existir (por ejemplo al deshacer), cierra su panel. */
+    private fun ajustarSeleccion() {
+        val o = obra
+        if (o == null) {
+            seleccion = null
+            return
+        }
+        val sigue = when (val s = seleccion) {
+            is Seleccion.DeAmbiente -> o.ambiente(s.id) != null
+            is Seleccion.DePunto -> o.punto(s.id) != null
+            null -> true
+        }
+        if (!sigue) seleccion = null
     }
 
     // ---- Navegación ----
@@ -165,7 +207,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun abrirObra(id: Long) {
-        if (obraId != id) vista = Vista()
+        if (obraId != id) {
+            vista = Vista()
+            historial = Historial()
+        }
         obraId = id
         pestana = Pestana.Plano
         modo = Modo.Elegir
@@ -243,7 +288,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     /** Un ambiente nuevo en el centro de lo que se está viendo, ya elegido para acomodarlo. */
     fun agregarAmbiente(cx: Double, cy: Double) {
         val id = obraId ?: return
-        if (modificar { l -> l.agregarAmbiente(id, cx, cy) to "Arrastralo para moverlo, y la esquina para cambiar el tamaño" }) {
+        if (modificar(registrarHistorial = true) { l -> l.agregarAmbiente(id, cx, cy) to "Arrastralo para moverlo, y la esquina para cambiar el tamaño" }) {
             modo = Modo.Elegir
             seleccion = Seleccion.DeAmbiente(libro.ultimoId)
         }
@@ -251,13 +296,13 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moverAmbiente(ambiente: Long, x: Double, y: Double, ancho: Double, alto: Double) {
         val id = obraId ?: return
-        modificar { l -> l.moverAmbiente(id, ambiente, x, y, ancho, alto) to null }
+        modificar(registrarHistorial = true) { l -> l.moverAmbiente(id, ambiente, x, y, ancho, alto) to null }
     }
 
     /** Lo que se escribe en el panel del ambiente. */
     fun guardarAmbiente(ambiente: Long, nombre: String, ancho: String, alto: String): Boolean {
         val id = obraId ?: return false
-        return modificar { l ->
+        return modificar(registrarHistorial = true) { l ->
             val a = l.obra(id)?.ambiente(ambiente) ?: throw Aviso("Ese ambiente ya no existe")
             l.cambiarAmbiente(id, ambiente, nombre, leerMetros(ancho, "ancho"), leerMetros(alto, "largo"), a.circuito) to "Ambiente guardado"
         }
@@ -265,7 +310,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun circuitoDeAmbiente(ambiente: Long, circuito: Long?) {
         val id = obraId ?: return
-        modificar { l ->
+        modificar(registrarHistorial = true) { l ->
             val a = l.obra(id)?.ambiente(ambiente) ?: throw Aviso("Ese ambiente ya no existe")
             l.cambiarAmbiente(id, ambiente, a.nombre, a.ancho, a.alto, circuito) to null
         }
@@ -274,7 +319,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     fun ponerPunto(x: Double, y: Double) {
         val id = obraId ?: return
         val tipo = (modo as? Modo.Poner)?.tipo ?: return
-        modificar { l ->
+        modificar(registrarHistorial = true) { l ->
             val nuevo = l.agregarPunto(id, tipo, x, y)
             nuevo to avisoDeConteo(nuevo, nuevo.ultimoId)
         }
@@ -299,12 +344,12 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moverPunto(punto: Long, x: Double, y: Double) {
         val id = obraId ?: return
-        modificar { l -> l.moverPunto(id, punto, x, y) to null }
+        modificar(registrarHistorial = true) { l -> l.moverPunto(id, punto, x, y) to null }
     }
 
     fun cambiarPunto(punto: Long, tipo: Long? = null, circuito: Long? = -1, nota: String? = null) {
         val id = obraId ?: return
-        modificar { l ->
+        modificar(registrarHistorial = true) { l ->
             val p = l.obra(id)?.punto(punto) ?: throw Aviso("Ese punto ya no existe")
             val nuevo = l.cambiarPunto(
                 id, punto,
@@ -341,7 +386,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         val id = obraId ?: return
         val f = formCircuito
         val editando = f.editando
-        val listo = modificar { l ->
+        val listo = modificar(registrarHistorial = true) { l ->
             val limite = leerLimite(f.limite)
             if (editando == null) {
                 l.agregarCircuito(id, f.nombre, f.color, limite) to "Circuito agregado: ${f.nombre.trim()}"
@@ -389,7 +434,8 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun borrar(que: Borrable) {
         val id = obraId
-        val listo = modificar { l ->
+        val enObra = que.tipo == Borrable.Tipo.Ambiente || que.tipo == Borrable.Tipo.Punto || que.tipo == Borrable.Tipo.Circuito
+        val listo = modificar(registrarHistorial = enObra) { l ->
             when (que.tipo) {
                 Borrable.Tipo.Obra -> l.borrarObra(que.id)
                 Borrable.Tipo.Ambiente -> l.borrarAmbiente(id ?: return@modificar l to null, que.id)
@@ -433,6 +479,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             obraId = null
             seleccion = null
             modo = Modo.Elegir
+            historial = Historial()
             mensaje = Mensaje("Copia restaurada", false)
         } catch (e: Aviso) {
             error(e.message.orEmpty())

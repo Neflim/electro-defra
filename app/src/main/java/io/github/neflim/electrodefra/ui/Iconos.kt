@@ -69,6 +69,12 @@ object Iconos {
         "encuadrar",
         "M8 3H5a2 2 0 0 0-2 2v3", "M21 8V5a2 2 0 0 0-2-2h-3", "M3 16v3a2 2 0 0 0 2 2h3", "M16 21h3a2 2 0 0 0 2-2v-3",
     )
+    /** Deshacer: flecha curva hacia la izquierda (Lucide undo-2). */
+    val Deshacer = icono(
+        "deshacer",
+        "M9 14 4 9l5-5",
+        "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+    )
     val Casa = icono(
         "casa",
         "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",

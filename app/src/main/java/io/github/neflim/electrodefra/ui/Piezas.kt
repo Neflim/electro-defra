@@ -296,17 +296,23 @@ fun Boton(texto: String, alTocar: () -> Unit, modifier: Modifier = Modifier, col
 }
 
 @Composable
-fun BotonIcono(icono: ImageVector, descripcion: String, alTocar: () -> Unit, color: Color = Color(0xFFB0B0B0)) {
+fun BotonIcono(
+    icono: ImageVector,
+    descripcion: String,
+    alTocar: () -> Unit,
+    color: Color = Color(0xFFB0B0B0),
+    habilitado: Boolean = true,
+) {
     Box(
         Modifier
             .size(40.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = alTocar)
+            .clickable(enabled = habilitado, onClick = alTocar)
             .semantics { contentDescription = descripcion }
             .testTag(descripcion),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icono, null, Modifier.size(20.dp), tint = color)
+        Icon(icono, null, Modifier.size(20.dp), tint = if (habilitado) color else Color(0xFF454545))
     }
 }
 
