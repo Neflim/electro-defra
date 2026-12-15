@@ -189,6 +189,10 @@ fun leerFechaOpcional(texto: String): LocalDate? {
 
 fun formatearFecha(fecha: LocalDate?): String = fecha?.format(FECHA_PRESUPUESTO).orEmpty()
 
+/** Indica si al cambiar el estado de una obra existente corresponde ofrecer generar el PDF de presupuesto. */
+fun debeOfrecerPdfPresupuesto(estadoAnterior: EstadoObra?, estadoNuevo: EstadoObra): Boolean =
+    estadoAnterior != null && estadoAnterior != EstadoObra.Presupuestada && estadoNuevo == EstadoObra.Presupuestada
+
 /** Presupuesto en texto plano listo para mandar por WhatsApp. */
 fun Obra.textoPresupuesto(tipos: List<TipoPunto>, precios: Precios, hoy: LocalDate = LocalDate.now()): String {
     val calc = calcularPresupuesto(tipos, precios)

@@ -16,19 +16,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.Pantalla
 import io.github.neflim.electrodefra.nucleo.EstadoObra
 import io.github.neflim.electrodefra.nucleo.Obra
+import io.github.neflim.electrodefra.nucleo.calcularPresupuesto
+import io.github.neflim.electrodefra.nucleo.pesos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 
 private val FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy")
@@ -68,6 +80,10 @@ fun PantallaObras(vm: ElectroViewModel) {
             accion = { BotonIcono(Iconos.Ajustes, "Ajustes", { vm.ir(Pantalla.Ajustes) }) },
         )
         Pagina {
+            val obraOfrecida = vm.ofrecerPdfPresupuestoId?.let { vm.libro.obra(it) }
+            if (obraOfrecida != null && !vm.formObra.abierto) {
+                item { TarjetaOfrecerPdf(vm, obraOfrecida) }
+            }
             item {
                 if (vm.formObra.abierto) {
                     FormularioObra(vm)
@@ -189,6 +205,59 @@ private fun FormularioObra(vm: ElectroViewModel) {
             val confirmando = vm.aConfirmar == Borrable(Borrable.Tipo.Obra, editando)
             BotonBorrar(confirmando, { vm.aConfirmar = Borrable(Borrable.Tipo.Obra, editando) }, { vm.borrar(Borrable(Borrable.Tipo.Obra, editando)) })
             if (confirmando) Nota("Se borra la obra con todo su plano. No se puede deshacer.", color = colores.error)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TarjetaOfrecerPdf(vm: ElectroViewModel, obra: Obra) {
+    val c = colores
+    val contexto = LocalContext.current
+    val ambito = rememberCoroutineScope()
+    val calc = obra.calcularPresupuesto(vm.libro.tipos, vm.libro.precios)
+    var exportando by remember { mutableStateOf(false) }
+
+    Tarjeta(borde = c.acento, banda = c.acento) {
+        Titulo("¿Generar PDF de presupuesto?")
+        Nota(
+            "«${obra.nombre}» pasó a Presupuestada · Total estimado: ${pesos(calc.totalGeneral)}",
+            color = c.texto,
+        )
+        if (calc.precioDia == 0L || calc.sinPrecio > 0) {
+            Nota("Falta cargar algún precio en Ajustes o ajustar días en Resumen.", color = c.aviso)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BotonPrincipal(
+                if (exportando) "Generando…" else "Generar PDF",
+                {
+                    if (exportando) return@BotonPrincipal
+                    val tiposActuales = vm.libro.tipos
+                    val preciosActuales = vm.libro.precios
+                    exportando = true
+                    ambito.launch {
+                        try {
+                            val archivo = withContext(Dispatchers.IO) {
+                                exportarPresupuestoPdf(contexto, obra, tiposActuales, preciosActuales)
+                            }
+                            compartirPdf(
+                                contexto,
+                                archivo,
+                                "Presupuesto — ${obra.nombre}",
+                                "Compartir presupuesto en PDF",
+                            )
+                            vm.descartarOfrecimientoPdf()
+                        } catch (e: Exception) {
+                            vm.mensaje = Mensaje("No se pudo generar el presupuesto en PDF: ${e.message}", true)
+                        } finally {
+                            exportando = false
+                        }
+                    }
+                },
+                icono = Iconos.Documento,
+            )
+            Boton("Revisar presupuesto", { vm.abrirResumenDeObra(obra.id) })
+            Boton("Ahora no", vm::descartarOfrecimientoPdf)
         }
     }
 }

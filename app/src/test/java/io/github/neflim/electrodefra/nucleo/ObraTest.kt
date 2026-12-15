@@ -1168,4 +1168,14 @@ class ObraTest {
         val sinLetras = obraVuelta.copy(nombre = "!!!")
         assertEquals("presupuesto-obra.pdf", nombreArchivoPresupuestoPdf(sinLetras))
     }
+
+    @Test
+    fun ofrecerPdfSoloAlPasarAPresupuestada() {
+        assertTrue(debeOfrecerPdfPresupuesto(EstadoObra.Relevada, EstadoObra.Presupuestada))
+        assertTrue(debeOfrecerPdfPresupuesto(EstadoObra.EnCurso, EstadoObra.Presupuestada))
+        assertTrue(debeOfrecerPdfPresupuesto(EstadoObra.Terminada, EstadoObra.Presupuestada))
+        assertFalse(debeOfrecerPdfPresupuesto(EstadoObra.Presupuestada, EstadoObra.Presupuestada))
+        assertFalse(debeOfrecerPdfPresupuesto(EstadoObra.Relevada, EstadoObra.EnCurso))
+        assertFalse(debeOfrecerPdfPresupuesto(null, EstadoObra.Presupuestada))
+    }
 }

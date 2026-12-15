@@ -20,6 +20,7 @@ import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
+import io.github.neflim.electrodefra.nucleo.debeOfrecerPdfPresupuesto
 import io.github.neflim.electrodefra.nucleo.leerAjustePorcentaje
 import io.github.neflim.electrodefra.nucleo.leerAmperaje
 import io.github.neflim.electrodefra.nucleo.leerDias
@@ -212,6 +213,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     var aConfirmar by mutableStateOf<Borrable?>(null)
     /** Filtro de la lista de obras (`null` = todas). */
     var filtroEstado by mutableStateOf<EstadoObra?>(null)
+    /** Obra que acaba de pasar a «Presupuestada» para ofrecerle generar el PDF de presupuesto. */
+    var ofrecerPdfPresupuestoId by mutableStateOf<Long?>(null)
+        private set
 
     /** Qué parte del plano se ve. Se arma de nuevo al abrir otra obra. */
     var vista = Vista()
@@ -351,7 +355,18 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         puntoACentrar = null
         circuitoResaltado = null
         circuitoAEncuadrar = null
+        ofrecerPdfPresupuestoId = null
         ir(Pantalla.Obra)
+    }
+
+    /** Abre la obra directamente en la pestaña Resumen (para revisar el presupuesto antes de exportar). */
+    fun abrirResumenDeObra(id: Long) {
+        abrirObra(id)
+        pestana = Pestana.Resumen
+    }
+
+    fun descartarOfrecimientoPdf() {
+        ofrecerPdfPresupuestoId = null
     }
 
     /** Salta al plano dejando [puntoId] elegido y centrado en pantalla. */
@@ -444,6 +459,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     fun nuevaObra() {
         formObra.cerrar()
         formObra.abierto = true
+        ofrecerPdfPresupuestoId = null
     }
 
     fun editarObra(id: Long) {
@@ -456,11 +472,14 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formObra.cliente = o.cliente
         formObra.telefono = o.telefono
         aConfirmar = null
+        ofrecerPdfPresupuestoId = null
     }
 
     fun guardarObra() {
         val f = formObra
         val id = f.editando
+        val estadoAnterior = id?.let { libro.obra(it)?.estado }
+        val estadoNuevo = f.estado
         var nueva: Long? = null
         val listo = modificar { l ->
             if (id == null) {
@@ -473,6 +492,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!listo) return
         f.cerrar()
+        if (id != null && debeOfrecerPdfPresupuesto(estadoAnterior, estadoNuevo)) {
+            ofrecerPdfPresupuestoId = id
+        }
         // Una obra nueva se abre derecho en el plano, que es lo primero que se hace.
         nueva?.let { abrirObra(it) }
     }
@@ -908,7 +930,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         for (f in fotosABorrar) borrarArchivoFotoPunto(getApplication(), f)
         if (borraArchivos) versionFondo++
         when (que.tipo) {
-            Borrable.Tipo.Obra -> formObra.cerrar()
+            Borrable.Tipo.Obra -> {
+                formObra.cerrar()
+                if (ofrecerPdfPresupuestoId == que.id) ofrecerPdfPresupuestoId = null
+            }
             Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> {
                 seleccion = null
                 if (fotoAbierta?.puntoId == que.id) fotoAbierta = null
@@ -966,6 +991,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             seleccion = null
             modo = Modo.Elegir
             filtroEstado = null
+            ofrecerPdfPresupuestoId = null
             panelFondoAbierto = false
             moverFondoActivo = false
             calibracion = null

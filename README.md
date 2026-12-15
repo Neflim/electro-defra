@@ -19,7 +19,8 @@
 
 1. **Nueva obra:** el nombre (por ejemplo, el de la casa), dirección, datos del cliente (nombre y
    teléfono) y el estado (**Relevada**, **Presupuestada**, **En curso** o **Terminada**). En la
-   lista de obras podés filtrar por estado.
+   lista de obras podés filtrar por estado, y al pasar una obra a **Presupuestada** la app te ofrece
+   generar el PDF de presupuesto en el momento.
 2. **Plano:** tocá **Ambiente** y aparece un rectángulo. Arrastralo para moverlo y arrastrá
    cualquiera de las 4 esquinas para cambiarle el tamaño (se acomoda de a 25 cm y las paredes se
    enganchan automáticamente a los bordes de otros ambientes). Con el lápiz le
