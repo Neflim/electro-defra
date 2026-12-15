@@ -776,4 +776,36 @@ class ObraTest {
             carpeta.deleteRecursively()
         }
     }
+
+    @Test
+    fun fotosParaPdfOrdenaPorAmbienteYDescartaSinFoto() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 1.5, 1.5) // 0..3: Cocina
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 3.0, 3.0, null)
+        l = l.agregarAmbiente(obra, 6.5, 1.5) // 5..8: Living
+        val living = l.ultimoId
+        l = l.cambiarAmbiente(obra, living, "Living", 3.0, 3.0, null)
+
+        // Punto afuera con foto, punto en Living con 2 fotos, punto en Cocina sin foto y otro con 1 foto.
+        l = l.agregarPunto(obra, luz, 20.0, 20.0)
+        val pAfuera = l.ultimoId
+        l = l.agregarFotoPunto(obra, pAfuera, "$pAfuera-1.jpg")
+
+        l = l.agregarPunto(obra, toma, 6.0, 1.0)
+        val pLiving = l.ultimoId
+        l = l.agregarFotoPunto(obra, pLiving, "$pLiving-1.jpg")
+        l = l.agregarFotoPunto(obra, pLiving, "$pLiving-2.jpg")
+
+        l = l.agregarPunto(obra, luz, 1.0, 1.0) // sin foto: no aparece
+        l = l.agregarPunto(obra, toma, 2.0, 2.0)
+        val pCocina = l.ultimoId
+        l = l.agregarFotoPunto(obra, pCocina, "$pCocina-1.jpg")
+
+        val lista = l.obra(obra)!!.fotosParaPdf()
+        assertEquals(4, lista.size)
+        assertEquals(listOf("Cocina", "Living", "Living", "Fuera de los ambientes"), lista.map { it.ambiente })
+        assertEquals(listOf(1, 1, 2, 1), lista.map { it.numero })
+        assertEquals(listOf(1, 2, 2, 1), lista.map { it.totalDelPunto })
+    }
 }

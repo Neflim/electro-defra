@@ -36,9 +36,9 @@
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó).
 6. **Resumen:** lo que hay en cada ambiente y en toda la obra. **Exportar plano en PDF** genera
-   un PDF con el dibujo, los puntos, la leyenda, los circuitos y el resumen por ambiente para
-   compartir o imprimir; **Compartir resumen en texto** lo manda como texto por WhatsApp o donde
-   quieras.
+   un PDF con el dibujo, los puntos, la leyenda, los circuitos, el resumen por ambiente y (si lo
+   activás) las fotos de los puntos al final; **Compartir resumen en texto** lo manda como texto por
+   WhatsApp o donde quieras.
 7. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto y hacés copias de seguridad.
 

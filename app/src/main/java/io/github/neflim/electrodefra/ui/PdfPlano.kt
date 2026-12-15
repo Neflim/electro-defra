@@ -3,6 +3,8 @@ package io.github.neflim.electrodefra.ui
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AColor
 import android.graphics.Paint
@@ -12,12 +14,15 @@ import android.graphics.pdf.PdfDocument
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
+import io.github.neflim.electrodefra.carpetaFotos
 import io.github.neflim.electrodefra.nucleo.EstadoCircuito
+import io.github.neflim.electrodefra.nucleo.FotoParaPdf
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.ResumenAmbiente
 import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.encuadrarPlano
+import io.github.neflim.electrodefra.nucleo.fotosParaPdf
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.nombreArchivoPdf
 import io.github.neflim.electrodefra.nucleo.plural
@@ -26,6 +31,8 @@ import java.io.FileOutputStream
 import java.time.format.DateTimeFormatter
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 // Genera el PDF A4 del plano y resumen con PdfDocument (sin librerías externas) y lo comparte vía FileProvider.
@@ -46,7 +53,12 @@ private const val COLOR_ROJO = 0xFFB91C1C.toInt()
 private val FECHA_PDF = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
 /** Crea el PDF en caché y devuelve el archivo listo para compartir. */
-fun exportarPlanoPdf(contexto: Context, obra: Obra, tipos: List<TipoPunto>): File {
+fun exportarPlanoPdf(
+    contexto: Context,
+    obra: Obra,
+    tipos: List<TipoPunto>,
+    incluirFotos: Boolean = false,
+): File {
     val carpeta = File(contexto.cacheDir, "exportados").apply { mkdirs() }
     // Limpia exportados viejos para no juntar archivos temporales en caché.
     carpeta.listFiles()?.forEach { it.delete() }
@@ -54,7 +66,7 @@ fun exportarPlanoPdf(contexto: Context, obra: Obra, tipos: List<TipoPunto>): Fil
 
     val doc = PdfDocument()
     try {
-        val escritor = EscritorPdf(doc, obra, tipos)
+        val escritor = EscritorPdf(doc, contexto, obra, tipos, incluirFotos)
         escritor.generar()
         FileOutputStream(archivo).use { doc.writeTo(it) }
     } finally {
@@ -77,8 +89,10 @@ fun compartirPdf(contexto: Context, archivo: File, asunto: String) {
 
 private class EscritorPdf(
     private val doc: PdfDocument,
+    private val contexto: Context,
     private val obra: Obra,
     private val tipos: List<TipoPunto>,
+    private val incluirFotos: Boolean,
 ) {
     private var numeroPagina = 0
     private var pagina: PdfDocument.Page? = null
@@ -107,6 +121,7 @@ private class EscritorPdf(
         dibujarCircuitos()
         dibujarResumenAmbientes()
         dibujarTotales()
+        if (incluirFotos) dibujarFotosPuntos()
         cerrarPagina()
     }
 
@@ -486,6 +501,121 @@ private class EscritorPdf(
         }
         y += altoCaja + 4f
     }
+
+    private fun dibujarFotosPuntos() {
+        val fotos = obra.fotosParaPdf()
+        if (fotos.isEmpty()) return
+        val dirFotos = carpetaFotos(contexto)
+        val pImagen = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val pLetra = paintTexto(7f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val fm = pLetra.fontMetrics
+
+        nuevaPagina(completa = false)
+        canvas!!.drawText("FOTOS DE LOS PUNTOS", MARGEN, y + 9f, pSeccion)
+        y += 18f
+
+        val altoTarjeta = 344f
+        for (item in fotos) {
+            asegurarEspacio(altoTarjeta + 8f)
+            dibujarTarjetaFoto(item, dirFotos, altoTarjeta, pImagen, pLetra, fm)
+        }
+    }
+
+    private fun dibujarTarjetaFoto(
+        item: FotoParaPdf,
+        dirFotos: File,
+        altoTarjeta: Float,
+        pImagen: Paint,
+        pLetra: Paint,
+        fm: Paint.FontMetrics,
+    ) {
+        val c = canvas!!
+        val tipo = tipos.firstOrNull { it.id == item.punto.tipo }
+        val rect = RectF(MARGEN, y, MARGEN + ANCHO_UTIL, y + altoTarjeta)
+        pRelleno.color = 0xFFFAFAFA.toInt()
+        c.drawRoundRect(rect, 6f, 6f, pRelleno)
+        pTrazo.color = COLOR_BORDE
+        pTrazo.strokeWidth = 0.8f
+        c.drawRoundRect(rect, 6f, 6f, pTrazo)
+
+        // Cabecera: marca del tipo, nombre, ambiente y nota.
+        var cabeceraY = rect.top + 10f
+        if (tipo != null) {
+            val cx = rect.left + 18f
+            val cy = cabeceraY + 7f
+            pRelleno.color = color(tipo.color).toArgb()
+            c.drawCircle(cx, cy, 7.5f, pRelleno)
+            pTrazo.color = 0xFF222222.toInt()
+            pTrazo.strokeWidth = 0.7f
+            c.drawCircle(cx, cy, 7.5f, pTrazo)
+            c.drawText(tipo.letra, cx, cy - (fm.ascent + fm.descent) / 2f, pLetra)
+        }
+
+        val titulo = "${tipo?.nombre ?: "Punto"} · ${item.ambiente}"
+        val izqTexto = rect.left + 32f
+        val anchoTitulo = ANCHO_UTIL - 100f
+        c.drawText(truncar(titulo, pCuerpoNegrita, anchoTitulo), izqTexto, cabeceraY + 10.5f, pCuerpoNegrita)
+
+        if (item.totalDelPunto > 1) {
+            c.drawText("Foto ${item.numero}/${item.totalDelPunto}", rect.right - 10f, cabeceraY + 10.5f, pMarcaApp)
+        }
+        cabeceraY += 18f
+
+        val circuitoNombre = obra.circuito(obra.circuitoDe(item.punto))?.nombre
+        val lineaDetalle = buildList {
+            if (item.punto.nota.isNotBlank()) add("Nota: ${item.punto.nota}")
+            if (circuitoNombre != null) add("Circuito: $circuitoNombre")
+        }.joinToString(" · ")
+        if (lineaDetalle.isNotEmpty()) {
+            c.drawText(truncar(lineaDetalle, pChico, ANCHO_UTIL - 42f), izqTexto, cabeceraY + 7f, pChico)
+            cabeceraY += 13f
+        }
+
+        // Área de la imagen, manteniendo relación de aspecto sin recortar ni estirar.
+        val marco = RectF(rect.left + 10f, cabeceraY + 4f, rect.right - 10f, rect.bottom - 10f)
+        pRelleno.color = AColor.WHITE
+        c.drawRect(marco, pRelleno)
+        pTrazo.color = 0xFFE2E8F0.toInt()
+        pTrazo.strokeWidth = 0.6f
+        c.drawRect(marco, pTrazo)
+
+        val archivo = File(dirFotos, item.archivo)
+        val bitmap = if (archivo.isFile) decodificarParaPdf(archivo) else null
+        if (bitmap != null) {
+            try {
+                val escala = min(marco.width() / bitmap.width, marco.height() / bitmap.height)
+                val w = bitmap.width * escala
+                val h = bitmap.height * escala
+                val dst = RectF(
+                    marco.centerX() - w / 2f,
+                    marco.centerY() - h / 2f,
+                    marco.centerX() + w / 2f,
+                    marco.centerY() + h / 2f,
+                )
+                c.drawBitmap(bitmap, null, dst, pImagen)
+            } finally {
+                bitmap.recycle()
+            }
+        } else {
+            val pFalta = paintTexto(9f, COLOR_GRIS).apply { textAlign = Paint.Align.CENTER }
+            c.drawText("Foto no disponible en este celular", marco.centerX(), marco.centerY(), pFalta)
+        }
+        y += altoTarjeta + 10f
+    }
+}
+
+/** Decodifica la foto limitada a ~1200 px para mantener nitidez en A4 sin consumir demasiada RAM. */
+private fun decodificarParaPdf(archivo: File): Bitmap? {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(archivo.absolutePath, opts)
+    val lado = max(opts.outWidth, opts.outHeight)
+    if (lado <= 0) return null
+    var muestra = 1
+    while (lado / (muestra * 2) >= 1200) muestra *= 2
+    return BitmapFactory.decodeFile(
+        archivo.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = muestra },
+    )
 }
 
 private fun paintTexto(tamano: Float, color: Int, negrita: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

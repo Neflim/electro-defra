@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,24 +24,50 @@ import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.metros
+import io.github.neflim.electrodefra.nucleo.plural
 import io.github.neflim.electrodefra.nucleo.textoResumen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val contexto = LocalContext.current
+    val ambito = rememberCoroutineScope()
     val tipos = vm.libro.tipos
     val resumen = obra.resumenPorAmbiente()
+    val totalFotos = obra.puntos.sumOf { it.fotos.size }
+    var incluirFotos by remember(obra.id) { mutableStateOf(true) }
+    var exportandoPdf by remember { mutableStateOf(false) }
+
     Pagina {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (totalFotos > 0) {
+                    Tarjeta {
+                        Interruptor(
+                            "Incluir fotos de los puntos",
+                            "$totalFotos ${plural("foto", totalFotos)} al final del PDF",
+                            incluirFotos,
+                        ) { incluirFotos = it }
+                    }
+                }
                 BotonPrincipal(
-                    "Exportar plano en PDF",
+                    if (exportandoPdf) "Generando PDF…" else "Exportar plano en PDF",
                     {
-                        try {
-                            val archivo = exportarPlanoPdf(contexto, obra, tipos)
-                            compartirPdf(contexto, archivo, obra.nombre)
-                        } catch (e: Exception) {
-                            vm.mensaje = Mensaje("No se pudo generar el PDF: ${e.message}", true)
+                        if (exportandoPdf) return@BotonPrincipal
+                        exportandoPdf = true
+                        ambito.launch {
+                            try {
+                                val archivo = withContext(Dispatchers.IO) {
+                                    exportarPlanoPdf(contexto, obra, tipos, incluirFotos = totalFotos > 0 && incluirFotos)
+                                }
+                                compartirPdf(contexto, archivo, obra.nombre)
+                            } catch (e: Exception) {
+                                vm.mensaje = Mensaje("No se pudo generar el PDF: ${e.message}", true)
+                            } finally {
+                                exportandoPdf = false
+                            }
                         }
                     },
                     Modifier.fillMaxWidth(),

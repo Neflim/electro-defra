@@ -52,6 +52,32 @@ fun encuadrarPlano(
     )
 }
 
+/** Una foto de un punto preparada para incluirse al final del PDF, ordenada por ambiente. */
+data class FotoParaPdf(
+    val punto: Punto,
+    val ambiente: String,
+    val archivo: String,
+    val numero: Int,
+    val totalDelPunto: Int,
+)
+
+/**
+ * Lista todas las fotos de los puntos de la obra agrupadas en el orden de los ambientes
+ * (y al final las de puntos fuera de todos los ambientes).
+ */
+fun Obra.fotosParaPdf(): List<FotoParaPdf> {
+    val ordenAmbiente = ambientes.mapIndexed { idx, a -> a.id to idx }.toMap()
+    val ordenados = puntos
+        .filter { it.fotos.isNotEmpty() }
+        .sortedBy { p -> ambienteEn(p.x, p.y)?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE }
+    return ordenados.flatMap { p ->
+        val nombreAmbiente = ambienteEn(p.x, p.y)?.nombre ?: "Fuera de los ambientes"
+        p.fotos.mapIndexed { i, archivo ->
+            FotoParaPdf(p, nombreAmbiente, archivo, i + 1, p.fotos.size)
+        }
+    }
+}
+
 /** Nombre de archivo seguro para compartir el PDF: «Casa de Pérez» → «plano-casa-de-perez.pdf». */
 fun nombreArchivoPdf(obra: Obra): String {
     val sinAcentos = Normalizer.normalize(obra.nombre.trim(), Normalizer.Form.NFD)
