@@ -58,6 +58,13 @@ object Iconos {
         "M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
         "M15 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "m8.59 13.51 6.83 3.98", "m15.41 6.51-6.82 3.98",
     )
+    /** Documento PDF (Lucide file-text). */
+    val Documento = icono(
+        "documento",
+        "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
+        "M14 2v4a2 2 0 0 0 2 2h4",
+        "M10 9H8", "M16 13H8", "M16 17H8",
+    )
     /** Elegir y mover: el puntero. */
     val Puntero = icono(
         "puntero",

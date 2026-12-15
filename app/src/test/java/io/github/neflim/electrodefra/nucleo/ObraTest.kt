@@ -354,4 +354,31 @@ class ObraTest {
         assertEquals(10.5, puntoCopiado.x, 0.0)
         assertEquals(luz, puntoCopiado.tipo)
     }
+
+    @Test
+    fun encuadrePdfCentraTodoDentroDelRecuadro() {
+        var (l, obra, _) = conObra()
+        // Obra vacía no tiene encuadre.
+        assertNull(encuadrarPlano(l.obra(obra)!!, 0f, 0f, 500f, 300f))
+
+        l = l.agregarAmbiente(obra, 2.0, 2.0, 4.0, 4.0) // 0..4 x 0..4
+        l = l.agregarPunto(obra, luz, 8.0, 2.0) // extiende el ancho hasta 8 m
+        val o = l.obra(obra)!!
+        val enc = encuadrarPlano(o, 36f, 80f, 520f, 300f, margen = 20f)!!
+
+        // Ancho útil = 480 para 8 m → escala 60 pt/m (cabe en 260 de alto útil: 4 m * 60 = 240).
+        assertEquals(60f, enc.escala, 0.01f)
+        assertEquals(56f, enc.x(0.0), 0.01f)
+        assertEquals(536f, enc.x(8.0), 0.01f)
+        assertTrue(enc.y(0.0) >= 100f - 0.01f)
+        assertTrue(enc.y(4.0) <= 360f + 0.01f)
+    }
+
+    @Test
+    fun nombreArchivoPdfLimpiaAcentosYSimbolos() {
+        val (l, obra, _) = conObra()
+        assertEquals("plano-casa-de-perez.pdf", nombreArchivoPdf(l.obra(obra)!!))
+        val l2 = l.cambiarObra(obra, "  Depto. 3°B / Ñandú  ", "")
+        assertEquals("plano-depto-3-b-nandu.pdf", nombreArchivoPdf(l2.obra(obra)!!))
+    }
 }

@@ -1,10 +1,67 @@
 package io.github.neflim.electrodefra.nucleo
 
+import java.text.Normalizer
 import java.time.format.DateTimeFormatter
+import kotlin.math.max
+import kotlin.math.min
 
-// El resumen en texto, para mandarlo por WhatsApp o guardarlo.
+// El resumen en texto, para mandarlo por WhatsApp o guardarlo, y utilidades para exportar el plano.
 
 private val FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+
+/**
+ * Cómo encuadrar una obra (en metros) dentro de un rectángulo en pantalla o PDF (en puntos),
+ * manteniendo proporciones 1:1 y dejando un margen interior para no cortar los puntos del borde.
+ */
+data class EncuadrePlano(
+    val escala: Float,
+    val origenX: Float,
+    val origenY: Float,
+) {
+    fun x(metros: Double): Float = origenX + (metros * escala).toFloat()
+    fun y(metros: Double): Float = origenY + (metros * escala).toFloat()
+}
+
+/** Calcula el encuadre del plano dentro del recuadro dado, o `null` si no hay nada dibujado. */
+fun encuadrarPlano(
+    obra: Obra,
+    izquierda: Float,
+    arriba: Float,
+    ancho: Float,
+    alto: Float,
+    margen: Float = 18f,
+): EncuadrePlano? {
+    val xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
+    val ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+    val utilAncho = ancho - 2 * margen
+    val utilAlto = alto - 2 * margen
+    if (xs.isEmpty() || utilAncho <= 0f || utilAlto <= 0f) return null
+    val minX = xs.min()
+    val maxX = xs.max()
+    val minY = ys.min()
+    val maxY = ys.max()
+    val bw = max(maxX - minX, 1.0)
+    val bh = max(maxY - minY, 1.0)
+    val escala = min(utilAncho / bw, utilAlto / bh).toFloat()
+    val sobraX = utilAncho - (bw * escala).toFloat()
+    val sobraY = utilAlto - (bh * escala).toFloat()
+    return EncuadrePlano(
+        escala = escala,
+        origenX = izquierda + margen + sobraX / 2f - (minX * escala).toFloat(),
+        origenY = arriba + margen + sobraY / 2f - (minY * escala).toFloat(),
+    )
+}
+
+/** Nombre de archivo seguro para compartir el PDF: «Casa de Pérez» → «plano-casa-de-perez.pdf». */
+fun nombreArchivoPdf(obra: Obra): String {
+    val sinAcentos = Normalizer.normalize(obra.nombre.trim(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    val limpio = sinAcentos.lowercase()
+        .replace(Regex("[^a-z0-9]+"), "-")
+        .trim('-')
+        .take(50)
+    return if (limpio.isEmpty()) "plano-obra.pdf" else "plano-$limpio.pdf"
+}
 
 /** `3 Tomas · 2 Luces`, en el orden de los tipos. */
 fun detalle(porTipo: Map<Long, Int>, tipos: List<TipoPunto>): String =

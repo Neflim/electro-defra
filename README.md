@@ -30,8 +30,10 @@
    («Toma en Circuito 1: 11 de 15»).
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó).
-6. **Resumen:** lo que hay en cada ambiente y en toda la obra. **Compartir resumen** lo manda
-   como texto por WhatsApp o donde quieras.
+6. **Resumen:** lo que hay en cada ambiente y en toda la obra. **Exportar plano en PDF** genera
+   un PDF con el dibujo, los puntos, la leyenda, los circuitos y el resumen por ambiente para
+   compartir o imprimir; **Compartir resumen en texto** lo manda como texto por WhatsApp o donde
+   quieras.
 
 ### Cómo cuenta
 

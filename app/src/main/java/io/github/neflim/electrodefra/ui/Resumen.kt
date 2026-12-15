@@ -2,6 +2,7 @@ package io.github.neflim.electrodefra.ui
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.metros
@@ -26,18 +28,33 @@ fun PantallaResumen(vm: ElectroViewModel, obra: Obra) {
     val resumen = obra.resumenPorAmbiente()
     Pagina {
         item {
-            BotonPrincipal(
-                "Compartir resumen",
-                {
-                    val enviar = Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, obra.nombre)
-                        .putExtra(Intent.EXTRA_TEXT, obra.textoResumen(tipos))
-                    contexto.startActivity(Intent.createChooser(enviar, "Compartir resumen"))
-                },
-                Modifier.fillMaxWidth(),
-                icono = Iconos.Compartir,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotonPrincipal(
+                    "Exportar plano en PDF",
+                    {
+                        try {
+                            val archivo = exportarPlanoPdf(contexto, obra, tipos)
+                            compartirPdf(contexto, archivo, obra.nombre)
+                        } catch (e: Exception) {
+                            vm.mensaje = Mensaje("No se pudo generar el PDF: ${e.message}", true)
+                        }
+                    },
+                    Modifier.fillMaxWidth(),
+                    icono = Iconos.Documento,
+                )
+                Boton(
+                    "Compartir resumen en texto",
+                    {
+                        val enviar = Intent(Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, obra.nombre)
+                            .putExtra(Intent.EXTRA_TEXT, obra.textoResumen(tipos))
+                        contexto.startActivity(Intent.createChooser(enviar, "Compartir resumen"))
+                    },
+                    Modifier.fillMaxWidth(),
+                    icono = Iconos.Compartir,
+                )
+            }
         }
         item {
             Tarjeta {
