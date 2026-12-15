@@ -75,6 +75,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("ancho", cm(a.ancho))
                     .put("alto", cm(a.alto))
                     .put("circuito", a.circuito ?: JSONObject.NULL)
+                    .put("alturaTecho", a.alturaTecho?.let { cm(it) } ?: JSONObject.NULL)
             },
         ),
     )
@@ -117,6 +118,7 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("circuito", p.circuito ?: JSONObject.NULL)
                     .put("nota", p.nota)
                     .put("fotos", JSONArray(p.fotos))
+                    .put("alturaPiso", p.alturaPiso?.let { cm(it) } ?: JSONObject.NULL)
             },
         ),
     )
@@ -137,6 +139,33 @@ private fun Obra.aJson(): JSONObject = JSONObject()
             .put("dias", presupuesto.diasTrabajo)
             .put("ajuste", presupuesto.ajustePorcentaje)
             .put("validoHasta", presupuesto.validoHasta?.toString() ?: JSONObject.NULL),
+    )
+    .put(
+        "puertas",
+        JSONArray(
+            puertas.map { pt ->
+                JSONObject()
+                    .put("id", pt.id)
+                    .put("ambiente", pt.ambienteId)
+                    .put("lado", pt.lado.codigo)
+                    .put("posicion", cm(pt.posicion))
+                    .put("ancho", cm(pt.ancho))
+            },
+        ),
+    )
+    .put(
+        "tramos",
+        JSONArray(
+            tramos.map { t ->
+                JSONObject()
+                    .put("id", t.id)
+                    .put("desde", t.desdePuntoId)
+                    .put("hasta", t.hastaPuntoId)
+                    .put("colores", JSONArray(t.colores.map { it.codigo }))
+                    .put("distancia", t.distanciaManual?.let { cm(it) } ?: JSONObject.NULL)
+                    .put("nota", t.nota)
+            },
+        ),
     )
 
 /** Lanza [Aviso] si el archivo es de una versión más nueva de la app. */
@@ -172,6 +201,7 @@ fun libroDesdeJson(texto: String): Libro {
                     a.getLong("id"), a.getString("nombre"),
                     a.getDouble("x"), a.getDouble("y"), a.getDouble("ancho"), a.getDouble("alto"),
                     a.longONull("circuito"),
+                    a.doubleONull("alturaTecho")?.takeIf { it.isFinite() && it > 0.0 },
                 )
             },
             disyuntores = o.optJSONArray("disyuntores")?.lista { d ->
@@ -208,6 +238,7 @@ fun libroDesdeJson(texto: String): Libro {
                     p.longONull("circuito"),
                     p.optString("nota"),
                     fotos,
+                    p.doubleONull("alturaPiso")?.takeIf { it.isFinite() && it >= 0.0 },
                 )
             },
             // En versiones 1 y 2 no existía foto de fondo: queda en `null`.
@@ -235,6 +266,38 @@ fun libroDesdeJson(texto: String): Libro {
                     validoHasta = valido,
                 )
             } ?: DatosPresupuesto(),
+            // En versiones 1..8 no existían puertas ni tramos de cableado: quedan vacíos.
+            puertas = o.optJSONArray("puertas")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val pt = arr.getJSONObject(i)
+                    val lado = LadoPared.desdeCodigo(pt.optString("lado", "")) ?: return@mapNotNull null
+                    val pos = pt.optDouble("posicion", Double.NaN)
+                    val ancho = pt.optDouble("ancho", 0.8)
+                    if (!pos.isFinite() || !ancho.isFinite() || ancho <= 0.0) return@mapNotNull null
+                    Puerta(pt.getLong("id"), pt.getLong("ambiente"), lado, pos, ancho)
+                }
+            }.orEmpty(),
+            tramos = o.optJSONArray("tramos")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val t = arr.getJSONObject(i)
+                    val colsJson = t.optJSONArray("colores")
+                    val cols = if (colsJson == null) {
+                        ColorCable.POR_DEFECTO
+                    } else {
+                        (0 until colsJson.length()).mapNotNull { j ->
+                            ColorCable.desdeCodigo(colsJson.optString(j, ""))
+                        }.distinct().ifEmpty { ColorCable.POR_DEFECTO }
+                    }
+                    TramoCable(
+                        id = t.getLong("id"),
+                        desdePuntoId = t.getLong("desde"),
+                        hastaPuntoId = t.getLong("hasta"),
+                        colores = cols,
+                        distanciaManual = t.doubleONull("distancia")?.takeIf { it.isFinite() && it > 0.0 },
+                        nota = t.optString("nota", ""),
+                    )
+                }
+            }.orEmpty(),
         )
     }
     val precios = raiz.optJSONObject("precios")?.let { pr ->
@@ -253,7 +316,13 @@ fun libroDesdeJson(texto: String): Libro {
     // Por si el archivo se armó a mano: que ningún id nuevo choque con uno existente.
     val mayor = (
         tipos.map { it.id } + obras.flatMap { o ->
-            listOf(o.id) + o.ambientes.map { it.id } + o.disyuntores.map { it.id } + o.circuitos.map { it.id } + o.puntos.map { it.id }
+            listOf(o.id) +
+                o.ambientes.map { it.id } +
+                o.disyuntores.map { it.id } +
+                o.circuitos.map { it.id } +
+                o.puntos.map { it.id } +
+                o.puertas.map { it.id } +
+                o.tramos.map { it.id }
         }
         ).maxOrNull() ?: 0
     return Libro(version = VERSION_ACTUAL, ultimoId = maxOf(raiz.getLong("ultimoId"), mayor), tipos = tipos, obras = obras, precios = precios)

@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 8
+const val VERSION_DATOS = 9
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -57,6 +57,8 @@ data class Ambiente(
     val alto: Double,
     /** El circuito que toman los puntos de adentro, salvo que se les elija otro. */
     val circuito: Long? = null,
+    /** Altura del techo en metros (opcional, ej. `2.6`), para calcular distancia al techo de cada caja. */
+    val alturaTecho: Double? = null,
 ) {
     val superficie: Double get() = ancho * alto
 
@@ -127,6 +129,8 @@ data class Punto(
     val nota: String = "",
     /** Nombres de archivo dentro de `filesDir/fotos/`, por ejemplo `14-1.jpg`. */
     val fotos: List<String> = emptyList(),
+    /** Altura desde el piso en metros (opcional, ej. `0.3` para toma, `1.1` para llave). */
+    val alturaPiso: Double? = null,
 )
 
 /** Cómo está un circuito: cuántas bocas lleva contra su límite. */
@@ -217,11 +221,17 @@ data class Obra(
     val avisosIgnorados: Set<String> = emptySet(),
     /** Días de trabajo, ajuste % y validez del presupuesto de esta obra. */
     val presupuesto: DatosPresupuesto = DatosPresupuesto(),
+    /** Puertas ubicadas en las paredes de los ambientes (para referencia de distancias). */
+    val puertas: List<Puerta> = emptyList(),
+    /** Tramos de cableado con colores reales conectando cajas/puntos entre sí. */
+    val tramos: List<TramoCable> = emptyList(),
 ) {
     fun ambiente(id: Long): Ambiente? = ambientes.firstOrNull { it.id == id }
     fun disyuntor(id: Long?): Disyuntor? = disyuntores.firstOrNull { it.id == id }
     fun circuito(id: Long?): Circuito? = circuitos.firstOrNull { it.id == id }
     fun punto(id: Long): Punto? = puntos.firstOrNull { it.id == id }
+    fun puerta(id: Long): Puerta? = puertas.firstOrNull { it.id == id }
+    fun tramo(id: Long): TramoCable? = tramos.firstOrNull { it.id == id }
 
     /** Los ambientes que tienen adentro ese lugar, del más chico al más grande. */
     fun ambientesEn(x: Double, y: Double): List<Ambiente> =
@@ -556,12 +566,39 @@ data class Libro(
         }.copy(ultimoId = id)
     }
 
-    fun cambiarAmbiente(obraId: Long, id: Long, nombre: String, ancho: Double, alto: Double, circuito: Long?): Libro {
+    fun cambiarAmbiente(
+        obraId: Long,
+        id: Long,
+        nombre: String,
+        ancho: Double,
+        alto: Double,
+        circuito: Long?,
+        alturaTecho: Double? = null,
+        conservarAlturaTecho: Boolean = true,
+    ): Libro {
         if (nombre.isBlank()) throw Aviso("Ponele un nombre al ambiente")
         validarLado(ancho, "ancho")
         validarLado(alto, "largo")
-        return conAmbiente(obraId, id) { a ->
-            a.copy(nombre = nombre.trim(), ancho = ancho, alto = alto, circuito = circuito)
+        if (!conservarAlturaTecho && alturaTecho != null && (alturaTecho.isNaN() || alturaTecho < 1.5 || alturaTecho > 15.0)) {
+            throw Aviso("La altura del techo tiene que estar entre 1,5 m y 15 m")
+        }
+        return conObra(obraId) { o ->
+            val a = o.ambiente(id) ?: throw Aviso("Ese ambiente ya no existe")
+            val nuevo = a.copy(
+                nombre = nombre.trim(),
+                ancho = ancho,
+                alto = alto,
+                circuito = circuito,
+                alturaTecho = if (conservarAlturaTecho) a.alturaTecho else alturaTecho,
+            )
+            // Ajustamos puertas existentes para que no se salgan si se achicó alguna pared.
+            val puertasAjustadas = o.puertas.map { p ->
+                if (p.ambienteId == id) ajustarPuertaA(p, nuevo) else p
+            }
+            o.copy(
+                ambientes = o.ambientes.map { if (it.id == id) nuevo else it },
+                puertas = puertasAjustadas,
+            )
         }
     }
 
@@ -590,6 +627,11 @@ data class Libro(
         val dy = nuevo.y - a.y
         val mueve = (dx != 0.0 || dy != 0.0) && nuevo.ancho == a.ancho && nuevo.alto == a.alto
         val (puntosAdentro, ambientesAdentro) = if (mueve) o.contenidoDe(a) else emptySet<Long>() to emptySet()
+        val puertasAjustadas = if (nuevo.ancho != a.ancho || nuevo.alto != a.alto) {
+            o.puertas.map { p -> if (p.ambienteId == id) ajustarPuertaA(p, nuevo) else p }
+        } else {
+            o.puertas
+        }
         o.copy(
             ambientes = o.ambientes.map {
                 when {
@@ -599,11 +641,17 @@ data class Libro(
                 }
             },
             puntos = o.puntos.map { if (it.id in puntosAdentro) it.copy(x = it.x + dx, y = it.y + dy) else it },
+            puertas = puertasAjustadas,
         )
     }
 
     fun borrarAmbiente(obraId: Long, id: Long): Libro =
-        conObra(obraId) { o -> o.copy(ambientes = o.ambientes.filterNot { it.id == id }) }
+        conObra(obraId) { o ->
+            o.copy(
+                ambientes = o.ambientes.filterNot { it.id == id },
+                puertas = o.puertas.filterNot { it.ambienteId == id },
+            )
+        }
 
     /**
      * Duplica un ambiente y los puntos que pertenecen a él, 0,5 m a la derecha.
@@ -622,25 +670,111 @@ data class Libro(
             x = nuevoX,
             circuito = a.circuito ?: o.circuitoDeAmbiente(a),
         )
+        val mapaPuntos = HashMap<Long, Long>()
         val puntosCopia = o.puntos
             .filter { o.ambienteEn(it.x, it.y)?.id == a.id }
             .map { p ->
                 siguienteId++
+                mapaPuntos[p.id] = siguienteId
                 // Las fotos pertenecen a la caja física del punto original, no a la copia.
                 p.copy(id = siguienteId, x = p.x + dx, fotos = emptyList())
             }
+        val puertasCopia = o.puertas
+            .filter { it.ambienteId == a.id }
+            .map { puerta ->
+                siguienteId++
+                puerta.copy(id = siguienteId, ambienteId = copiaAmbiente.id)
+            }
+        val tramosCopia = o.tramos.mapNotNull { t ->
+            val d = mapaPuntos[t.desdePuntoId] ?: return@mapNotNull null
+            val h = mapaPuntos[t.hastaPuntoId] ?: return@mapNotNull null
+            siguienteId++
+            t.copy(id = siguienteId, desdePuntoId = d, hastaPuntoId = h)
+        }
         return conObra(obraId) { actual ->
             actual.copy(
                 ambientes = actual.ambientes + copiaAmbiente,
                 puntos = actual.puntos + puntosCopia,
+                puertas = actual.puertas + puertasCopia,
+                tramos = actual.tramos + tramosCopia,
             )
         }.copy(ultimoId = siguienteId)
     }
 
-    private fun conAmbiente(obraId: Long, id: Long, cambio: (Ambiente) -> Ambiente): Libro = conObra(obraId) { o ->
-        if (o.ambiente(id) == null) throw Aviso("Ese ambiente ya no existe")
-        o.copy(ambientes = o.ambientes.map { if (it.id == id) cambio(it) else it })
+    private fun ajustarPuertaA(p: Puerta, a: Ambiente): Puerta {
+        val largo = a.largoPared(p.lado)
+        val ancho = p.ancho.coerceAtMost(largo)
+        val pos = p.posicion.coerceIn(0.0, (largo - ancho).coerceAtLeast(0.0))
+        return p.copy(posicion = pos, ancho = ancho)
     }
+
+    // ---- Puertas ----
+
+    fun agregarPuerta(obraId: Long, ambienteId: Long, lado: LadoPared, posicion: Double, ancho: Double = 0.8): Libro {
+        val id = ultimoId + 1
+        return conObra(obraId) { o ->
+            val a = o.ambiente(ambienteId) ?: throw Aviso("Ese ambiente ya no existe")
+            val (posValida, anchoValido) = validarPuertaEnAmbiente(a, lado, posicion, ancho)
+            o.copy(puertas = o.puertas + Puerta(id, ambienteId, lado, posValida, anchoValido))
+        }.copy(ultimoId = id)
+    }
+
+    fun borrarPuerta(obraId: Long, puertaId: Long): Libro =
+        conObra(obraId) { o -> o.copy(puertas = o.puertas.filterNot { it.id == puertaId }) }
+
+    // ---- Cableado ----
+
+    fun agregarTramo(
+        obraId: Long,
+        desdePuntoId: Long,
+        hastaPuntoId: Long,
+        colores: List<ColorCable> = ColorCable.POR_DEFECTO,
+        distanciaManual: Double? = null,
+        nota: String = "",
+    ): Libro {
+        val id = ultimoId + 1
+        val coloresLimpios = colores.distinct()
+        if (coloresLimpios.isEmpty()) throw Aviso("Elegí al menos un color de cable")
+        if (desdePuntoId == hastaPuntoId) throw Aviso("Elegí dos puntos distintos para conectar")
+        if (distanciaManual != null && (distanciaManual.isNaN() || distanciaManual < 0.05 || distanciaManual > 500.0)) {
+            throw Aviso("La distancia tiene que estar entre 0,05 m y 500 m")
+        }
+        return conObra(obraId) { o ->
+            if (o.punto(desdePuntoId) == null || o.punto(hastaPuntoId) == null) {
+                throw Aviso("Alguno de los puntos ya no existe")
+            }
+            if (o.tramoEntre(desdePuntoId, hastaPuntoId) != null) {
+                throw Aviso("Esos dos puntos ya están conectados por un cable")
+            }
+            val nuevo = TramoCable(id, desdePuntoId, hastaPuntoId, coloresLimpios, distanciaManual, nota.trim())
+            o.copy(tramos = o.tramos + nuevo)
+        }.copy(ultimoId = id)
+    }
+
+    fun cambiarTramo(
+        obraId: Long,
+        tramoId: Long,
+        colores: List<ColorCable>,
+        distanciaManual: Double?,
+        nota: String,
+    ): Libro {
+        val coloresLimpios = colores.distinct()
+        if (coloresLimpios.isEmpty()) throw Aviso("Elegí al menos un color de cable")
+        if (distanciaManual != null && (distanciaManual.isNaN() || distanciaManual < 0.05 || distanciaManual > 500.0)) {
+            throw Aviso("La distancia tiene que estar entre 0,05 m y 500 m")
+        }
+        return conObra(obraId) { o ->
+            if (o.tramo(tramoId) == null) throw Aviso("Ese cable ya no existe")
+            o.copy(
+                tramos = o.tramos.map { t ->
+                    if (t.id == tramoId) t.copy(colores = coloresLimpios, distanciaManual = distanciaManual, nota = nota.trim()) else t
+                },
+            )
+        }
+    }
+
+    fun borrarTramo(obraId: Long, tramoId: Long): Libro =
+        conObra(obraId) { o -> o.copy(tramos = o.tramos.filterNot { it.id == tramoId }) }
 
     // ---- Disyuntores ----
 
@@ -779,13 +913,36 @@ data class Libro(
         conPunto(obraId, id) { it.copy(x = x, y = y) }
 
     /** [circuito] en `null` vuelve a tomar el del ambiente. */
-    fun cambiarPunto(obraId: Long, id: Long, tipo: Long, circuito: Long?, nota: String): Libro {
+    fun cambiarPunto(
+        obraId: Long,
+        id: Long,
+        tipo: Long,
+        circuito: Long?,
+        nota: String,
+        alturaPiso: Double? = null,
+        conservarAltura: Boolean = true,
+    ): Libro {
         if (tipo(tipo) == null) throw Aviso("Ese tipo de punto ya no existe")
-        return conPunto(obraId, id) { it.copy(tipo = tipo, circuito = circuito, nota = nota.trim()) }
+        if (!conservarAltura && alturaPiso != null && (alturaPiso.isNaN() || alturaPiso < 0.0 || alturaPiso > 15.0)) {
+            throw Aviso("La altura desde el piso tiene que estar entre 0 m y 15 m")
+        }
+        return conPunto(obraId, id) {
+            it.copy(
+                tipo = tipo,
+                circuito = circuito,
+                nota = nota.trim(),
+                alturaPiso = if (conservarAltura) it.alturaPiso else alturaPiso,
+            )
+        }
     }
 
     fun borrarPunto(obraId: Long, id: Long): Libro =
-        conObra(obraId) { o -> o.copy(puntos = o.puntos.filterNot { it.id == id }) }
+        conObra(obraId) { o ->
+            o.copy(
+                puntos = o.puntos.filterNot { it.id == id },
+                tramos = o.tramos.filterNot { it.desdePuntoId == id || it.hastaPuntoId == id },
+            )
+        }
 
     /** Agrega el nombre de una foto guardada en `filesDir/fotos/` al punto. */
     fun agregarFotoPunto(obraId: Long, puntoId: Long, archivo: String): Libro {

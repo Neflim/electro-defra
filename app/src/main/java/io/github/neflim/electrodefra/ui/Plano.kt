@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,11 +93,16 @@ import io.github.neflim.electrodefra.importarFotoPunto
 import io.github.neflim.electrodefra.nucleo.Ambiente
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.Circuito
+import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.Punto
 import io.github.neflim.electrodefra.nucleo.TipoPunto
+import io.github.neflim.electrodefra.nucleo.TramoCable
 import io.github.neflim.electrodefra.nucleo.detalle
+import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
+import io.github.neflim.electrodefra.nucleo.distanciaPlantaDeTramo
+import io.github.neflim.electrodefra.nucleo.distanciaPuntoASegmento
 import io.github.neflim.electrodefra.nucleo.engancharAlMover
 import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
 import io.github.neflim.electrodefra.nucleo.metros
@@ -105,6 +111,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -252,6 +259,7 @@ private class DatosDibujoPlano(
     val circuitosPorId: Map<Long, Circuito>,
     val circuitoPorAmbiente: Map<Long, Long?>,
     val tiposPorId: Map<Long, TipoPunto>,
+    val puntosPorId: Map<Long, Punto>,
     val circuitoPorPunto: Map<Long, Long?>,
     val heredaPorPunto: Map<Long, Boolean>,
 )
@@ -270,6 +278,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     // Caché amplio para no re-maquetar nombres de ambientes y letras en cada frame de zoom/arrastre.
     val medidor = rememberTextMeasurer(cacheSize = 64)
     val guiaTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 4 * densidad)) }
+    val tierraTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 6 * densidad)) }
 
     val elegirFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -349,6 +358,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             circuitosPorId = circuitosPorId,
             circuitoPorAmbiente = circPorAmb,
             tiposPorId = tiposPorId,
+            puntosPorId = obra.puntos.associateBy { it.id },
             circuitoPorPunto = circPorPunto,
             heredaPorPunto = heredaPorPunto,
         )
@@ -389,7 +399,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 val p = o.punto(s.id) ?: return Agarre.Fondo
                 if ((vista.aPantalla(p.x, p.y) - pos).getDistance() < 28 * densidad) return Agarre.MoverPunto(p)
             }
-            null -> Unit
+            is Seleccion.DeTramo, null -> Unit
         }
         return Agarre.Fondo
     }
@@ -445,6 +455,27 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         .filter { it.second < 22 * densidad }
         .minByOrNull { it.second }?.first
 
+    fun tramoEn(pos: Offset): TramoCable? {
+        val o = obraActual
+        if (o.tramos.isEmpty()) return null
+        val porId = o.puntos.associateBy { it.id }
+        val tolerancia = 18 * densidad
+        var mejor: TramoCable? = null
+        var mejorDist = tolerancia.toDouble()
+        for (t in o.tramos) {
+            val a = porId[t.desdePuntoId] ?: continue
+            val b = porId[t.hastaPuntoId] ?: continue
+            val pa = vista.aPantalla(a.x, a.y)
+            val pb = vista.aPantalla(b.x, b.y)
+            val d = distanciaPuntoASegmento(pos.x.toDouble(), pos.y.toDouble(), pa.x.toDouble(), pa.y.toDouble(), pb.x.toDouble(), pb.y.toDouble())
+            if (d < mejorDist) {
+                mejorDist = d
+                mejor = t
+            }
+        }
+        return mejor
+    }
+
     fun alTocar(pos: Offset) {
         val mx = vista.aMetrosX(pos.x)
         val my = vista.aMetrosY(pos.y)
@@ -455,8 +486,18 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         if (moverFondoActual) return
         if (vm.circuitoResaltado != null) vm.quitarResaltado()
         val p = puntoEn(pos)
+        if (modoActual is Modo.Cablear) {
+            if (p != null) {
+                vm.tocarPuntoParaCablear(p.id)
+            } else {
+                vm.avisarError("Tocá un punto/caja para conectar el cable")
+            }
+            return
+        }
+        val t = if (p == null) tramoEn(pos) else null
         when {
             p != null -> vm.elegir(Seleccion.DePunto(p.id))
+            t != null -> vm.elegir(Seleccion.DeTramo(t.id))
             modoActual is Modo.Poner -> vm.ponerPunto(mx, my)
             else -> vm.elegir(obraActual.ambienteEn(mx, my)?.let { Seleccion.DeAmbiente(it.id) })
         }
@@ -516,10 +557,25 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 },
         ) {
             if (vista.escala == 0f) return@Canvas
+            val atenuarFondo = vm.fondoPlanoAtenuado || vm.modo is Modo.Cablear
             drawRect(c.planoFondo)
-            dibujarFondoPlano(vista, obra.fondo, bitmapFondo, vm.fondoVisible, vm.opacidadFondo, arrastre)
-            dibujarGrilla(vista, c)
-            dibujarPlano(vista, obra, datosDibujo, vm.seleccion, arrastre, pasados, vm.circuitoResaltado, guiaTrazo, medidor, c)
+            dibujarFondoPlano(vista, obra.fondo, bitmapFondo, vm.fondoVisible, if (atenuarFondo) vm.opacidadFondo * 0.45f else vm.opacidadFondo, arrastre)
+            dibujarGrilla(vista, c, atenuarFondo)
+            dibujarPlano(
+                vista = vista,
+                obra = obra,
+                datos = datosDibujo,
+                seleccion = vm.seleccion,
+                modo = vm.modo,
+                arrastre = arrastre,
+                pasados = pasados,
+                circuitoResaltado = vm.circuitoResaltado,
+                fondoAtenuado = atenuarFondo,
+                guiaTrazo = guiaTrazo,
+                tierraTrazo = tierraTrazo,
+                medidor = medidor,
+                c = c,
+            )
             dibujarCalibracion(vista, vm.calibracion, medidor, c)
         }
 
@@ -548,6 +604,14 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                         vm.panelFondoAbierto || vm.calibracion != null -> c.acento
                         tieneFoto && vm.fondoVisible -> c.aviso
                         else -> c.textoSuave
+                    }
+                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
+                        BotonIcono(
+                            Iconos.Capas,
+                            "Fondo transparente",
+                            vm::alternarFondoAtenuado,
+                            color = if (vm.fondoPlanoAtenuado) c.acento else c.textoSuave,
+                        )
                     }
                     Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
                         BotonIcono(
@@ -604,6 +668,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 else -> when (val s = vm.seleccion) {
                     is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
                     is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
+                    is Seleccion.DeTramo -> obra.tramo(s.id)?.let { PanelTramo(vm, obra, it) }
                     null -> Ayuda(vm, obra)
                 }
             }
@@ -672,7 +737,7 @@ private fun DrawScope.dibujarCalibracion(
     if (puntoB != null) marcaCal(puntoB, "B")
 }
 
-private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores) {
+private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores, atenuada: Boolean = false) {
     val escala = vista.escala
     // Con mucho zoom afuera, de a 5 metros para que no sea una mancha.
     val paso = if (escala < 14 * density) 5.0 else 1.0
@@ -680,18 +745,21 @@ private fun DrawScope.dibujarGrilla(vista: Vista, c: Colores) {
     val hastaX = vista.aMetrosX(size.width)
     val desdeY = floor(vista.aMetrosY(0f) / paso) * paso
     val hastaY = vista.aMetrosY(size.height)
+    val alfa = if (atenuada) 0.4f else 1f
+    val colorFina = c.grillaFina.copy(alpha = c.grillaFina.alpha * alfa)
+    val colorFuerte = c.grillaFuerte.copy(alpha = c.grillaFuerte.alpha * alfa)
     var x = desdeX
     while (x <= hastaX) {
         val px = vista.aPantalla(x, 0.0).x
         val fuerte = Math.floorMod(Math.round(x), 5) == 0
-        drawLine(if (fuerte) c.grillaFuerte else c.grillaFina, Offset(px, 0f), Offset(px, size.height), 1f)
+        drawLine(if (fuerte) colorFuerte else colorFina, Offset(px, 0f), Offset(px, size.height), 1f)
         x += paso
     }
     var y = desdeY
     while (y <= hastaY) {
         val py = vista.aPantalla(0.0, y).y
         val fuerte = Math.floorMod(Math.round(y), 5) == 0
-        drawLine(if (fuerte) c.grillaFuerte else c.grillaFina, Offset(0f, py), Offset(size.width, py), 1f)
+        drawLine(if (fuerte) colorFuerte else colorFina, Offset(0f, py), Offset(size.width, py), 1f)
         y += paso
     }
 }
@@ -701,10 +769,13 @@ private fun DrawScope.dibujarPlano(
     obra: Obra,
     datos: DatosDibujoPlano,
     seleccion: Seleccion?,
+    modo: Modo,
     arrastre: Arrastre?,
     pasados: Set<Long>,
     circuitoResaltado: Long?,
+    fondoAtenuado: Boolean,
     guiaTrazo: PathEffect,
+    tierraTrazo: PathEffect,
     medidor: TextMeasurer,
     c: Colores,
 ) {
@@ -742,11 +813,12 @@ private fun DrawScope.dibujarPlano(
         val circuito = datos.circuitosPorId[idCircuitoAmb]
         val tinte = circuito?.let { colorDeTrazo(it.color, c.esOscuro) }
         val resaltado = circuitoResaltado != null && idCircuitoAmb == circuitoResaltado
-        val atenuado = circuitoResaltado != null && !resaltado
+        val atenuado = (circuitoResaltado != null && !resaltado) || (fondoAtenuado && !elegido)
         val arriba = vista.aPantalla(ax, ay)
         val abajo = vista.aPantalla(ax + aancho, ay + aalto)
         val tam = Size(abajo.x - arriba.x, abajo.y - arriba.y)
         val relleno = when {
+            fondoAtenuado && !elegido -> (tinte?.copy(alpha = 0.03f) ?: c.ambienteVacio.copy(alpha = 0.25f))
             resaltado && tinte != null -> tinte.copy(alpha = if (c.esOscuro) 0.30f else 0.25f)
             atenuado -> (tinte?.copy(alpha = 0.04f) ?: c.ambienteVacio.copy(alpha = 0.5f))
             tinte != null -> tinte.copy(alpha = if (c.esOscuro) 0.14f else 0.11f)
@@ -756,6 +828,7 @@ private fun DrawScope.dibujarPlano(
         drawRect(
             when {
                 elegido -> c.acento
+                fondoAtenuado -> (tinte ?: c.ambienteBorde).copy(alpha = 0.35f)
                 resaltado && tinte != null -> tinte
                 atenuado -> (tinte ?: c.ambienteBorde).copy(alpha = 0.25f)
                 tinte != null -> tinte.copy(alpha = 0.88f)
@@ -827,27 +900,90 @@ private fun DrawScope.dibujarPlano(
         }
     }
 
-    val radio = 11 * density
-    for (original in obra.puntos) {
-        val px: Double
-        val py: Double
-        when {
-            arrastrePunto?.id == original.id -> {
-                px = arrastrePunto.x
-                py = arrastrePunto.y
+    // Tramos de cableado entre cajas (debajo de los círculos de puntos y siguiendo arrastres en vivo).
+    fun posicionPuntoActual(p: Punto): Pair<Double, Double> = when {
+        arrastrePunto?.id == p.id -> arrastrePunto.x to arrastrePunto.y
+        arrastreAmbiente != null && p.id in arrastreAmbiente.puntos -> (p.x + arrastreAmbiente.dx) to (p.y + arrastreAmbiente.dy)
+        else -> p.x to p.y
+    }
+
+    for (tramo in obra.tramos) {
+        val p1 = datos.puntosPorId[tramo.desdePuntoId] ?: continue
+        val p2 = datos.puntosPorId[tramo.hastaPuntoId] ?: continue
+        val (x1, y1) = posicionPuntoActual(p1)
+        val (x2, y2) = posicionPuntoActual(p2)
+        val s1 = vista.aPantalla(x1, y1)
+        val s2 = vista.aPantalla(x2, y2)
+        val dx = s2.x - s1.x
+        val dy = s2.y - s1.y
+        val largoPx = hypot(dx, dy)
+        if (largoPx < 1f) continue
+
+        val nx = -dy / largoPx
+        val ny = dx / largoPx
+        val k = tramo.colores.size
+        val sep = if (k > 5) 2.5f * density else 3.2f * density
+        val grosor = if (k > 5) 2.2f * density else 2.6f * density
+        val tramoElegido = seleccion == Seleccion.DeTramo(tramo.id)
+        val conectadoAPuntoElegido = seleccion is Seleccion.DePunto &&
+            (seleccion.id == tramo.desdePuntoId || seleccion.id == tramo.hastaPuntoId)
+        val cableAtenuado = circuitoResaltado != null && !tramoElegido
+        val alfaCable = if (cableAtenuado) 0.25f else 1f
+
+        if (tramoElegido || conectadoAPuntoElegido) {
+            val anchoResaltado = (k - 1).coerceAtLeast(0) * sep + grosor + 8f * density
+            drawLine(
+                c.acento.copy(alpha = if (tramoElegido) 0.30f else 0.16f),
+                s1,
+                s2,
+                anchoResaltado,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        tramo.colores.forEachIndexed { idx, colorCable ->
+            val desp = (idx - (k - 1) / 2f) * sep
+            val a = Offset(s1.x + nx * desp, s1.y + ny * desp)
+            val b = Offset(s2.x + nx * desp, s2.y + ny * desp)
+            // Contorno de contraste para que el negro se vea en modo oscuro y el blanco en modo claro.
+            val contorno = when {
+                colorCable == ColorCable.Negro && c.esOscuro -> Color(0xFFD0DCEB).copy(alpha = 0.65f * alfaCable)
+                colorCable == ColorCable.Blanco && !c.esOscuro -> Color(0xFF334155).copy(alpha = 0.80f * alfaCable)
+                k > 1 -> c.planoFondo.copy(alpha = 0.70f * alfaCable)
+                else -> null
             }
-            arrastreAmbiente != null && original.id in arrastreAmbiente.puntos -> {
-                px = original.x + arrastreAmbiente.dx
-                py = original.y + arrastreAmbiente.dy
+            if (contorno != null) {
+                drawLine(contorno, a, b, grosor + 1.4f * density, cap = StrokeCap.Round)
             }
-            else -> {
-                px = original.x
-                py = original.y
+            drawLine(Color(colorCable.argb).copy(alpha = alfaCable), a, b, grosor, cap = StrokeCap.Round)
+            val sec = colorCable.argbSecundario
+            if (sec != null) {
+                drawLine(
+                    Color(sec).copy(alpha = alfaCable),
+                    a,
+                    b,
+                    grosor,
+                    cap = StrokeCap.Butt,
+                    pathEffect = tierraTrazo,
+                )
             }
         }
+
+        if (largoPx >= 34 * density || tramoElegido) {
+            val dist = tramo.distanciaManual ?: hypot(x2 - x1, y2 - y1)
+            val etiquetaDist = if (tramo.distanciaManual != null) "${metros(dist)}*" else metros(dist)
+            val medio = Offset((s1.x + s2.x) / 2f, (s1.y + s2.y) / 2f)
+            etiqueta(medidor, etiquetaDist, medio, c, destacada = tramoElegido)
+        }
+    }
+
+    val origenCableId = (modo as? Modo.Cablear)?.desdePuntoId
+    val radio = 11 * density
+    for (original in obra.puntos) {
+        val (px, py) = posicionPuntoActual(original)
         val tipo = datos.tiposPorId[original.tipo] ?: continue
         val centro = vista.aPantalla(px, py)
-        val elegido = seleccion == Seleccion.DePunto(original.id)
+        val elegido = seleccion == Seleccion.DePunto(original.id) || origenCableId == original.id
         val circuito = datos.circuitoPorPunto[original.id]
         val puntoAtenuado = circuitoResaltado != null && circuito != circuitoResaltado
         val alfa = if (puntoAtenuado) 0.28f else 1f
@@ -875,15 +1011,28 @@ private fun DrawScope.dibujarPlano(
 }
 
 /** Un cartelito con una medida sobre el plano. */
-private fun DrawScope.etiqueta(medidor: TextMeasurer, texto: String, en: Offset, c: Colores, alinearIzquierda: Boolean = false) {
-    val t = medidor.measure(texto, TextStyle(color = c.texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+private fun DrawScope.etiqueta(
+    medidor: TextMeasurer,
+    texto: String,
+    en: Offset,
+    c: Colores,
+    alinearIzquierda: Boolean = false,
+    destacada: Boolean = false,
+) {
+    val t = medidor.measure(texto, TextStyle(color = if (destacada) c.acento else c.texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
     val pad = 4 * density
     val ancho = t.size.width + 2 * pad
     val alto = t.size.height.toFloat()
     val izquierda = if (alinearIzquierda) en.x else en.x - ancho / 2
     val esquina = CornerRadius(6 * density)
     drawRoundRect(c.etiquetaFondo, Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina)
-    drawRoundRect(c.borde, Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina, style = Stroke(1f * density))
+    drawRoundRect(
+        if (destacada) c.acento else c.borde,
+        Offset(izquierda, en.y - alto / 2),
+        Size(ancho, alto),
+        esquina,
+        style = Stroke((if (destacada) 1.4f else 1f) * density),
+    )
     drawText(t, topLeft = Offset(izquierda + pad, en.y - alto / 2))
 }
 
@@ -909,6 +1058,10 @@ private fun Herramientas(vm: ElectroViewModel, alAgregarAmbiente: () -> Unit) {
         }
         Herramienta("Ambiente", false, alAgregarAmbiente) {
             Icon(Iconos.Cuadrado, null, Modifier.size(20.dp), tint = c.texto)
+        }
+        val cableando = vm.modo is Modo.Cablear
+        Herramienta("Cable", cableando, { vm.elegirModo(Modo.Cablear()) }) {
+            Icon(Iconos.Cable, null, Modifier.size(20.dp), tint = if (cableando) c.sobreAcento else c.texto)
         }
         Box(Modifier.size(1.dp, 34.dp).background(c.borde))
         for (t in vm.libro.tipos) {
@@ -952,12 +1105,21 @@ private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
     val c = colores
     val modo = vm.modo
     val texto = when {
+        modo is Modo.Cablear -> {
+            val desdeId = modo.desdePuntoId
+            if (desdeId == null) {
+                "Tocá el primer punto (caja) donde empieza el cableado."
+            } else {
+                val origen = obra.punto(desdeId)?.let { vm.libro.tipo(it.tipo)?.nombre } ?: "punto"
+                "Desde $origen: tocá el segundo punto para conectar el cable y ver la distancia."
+            }
+        }
         modo is Modo.Poner -> {
             val t = vm.libro.tipo(modo.tipo)
             "Tocá el plano para poner: ${t?.nombre ?: "?"}. Tocá «Elegir» cuando termines."
         }
         obra.ambientes.isEmpty() -> "Tocá «Ambiente» para dibujar el primer rectángulo. Con dos dedos acercás y alejás."
-        else -> "Tocá un ambiente o un punto para cambiarlo. Elegí un tipo de abajo para ir poniendo puntos."
+        else -> "Tocá un ambiente, punto o cable para cambiarlo. Usá «Cable» para unir cajas con colores."
     }
     val forma = RoundedCornerShape(12.dp)
     Text(
@@ -1053,6 +1215,7 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
     val c = colores
@@ -1131,7 +1294,8 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
             enUnaLinea = true,
         ) { vm.cambiarPunto(p.id, circuito = it) }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Boton("Cable", { vm.iniciarCableDesde(p.id) }, icono = Iconos.Cable)
             Boton(
                 "Sacar foto",
                 {
@@ -1475,5 +1639,130 @@ private fun PanelCalibracion(vm: ElectroViewModel, cal: Calibracion) {
         } else {
             Boton("Cancelar", vm::cancelarCalibracion)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PanelTramo(vm: ElectroViewModel, obra: Obra, t: TramoCable) {
+    val c = colores
+    val pDesde = obra.punto(t.desdePuntoId)
+    val pHasta = obra.punto(t.hastaPuntoId)
+    val nombreDesde = pDesde?.let { p ->
+        val tipo = vm.libro.tipo(p.tipo)?.nombre ?: "Punto"
+        if (p.nota.isNotBlank()) "$tipo (${p.nota})" else tipo
+    } ?: "Punto"
+    val nombreHasta = pHasta?.let { p ->
+        val tipo = vm.libro.tipo(p.tipo)?.nombre ?: "Punto"
+        if (p.nota.isNotBlank()) "$tipo (${p.nota})" else tipo
+    } ?: "Punto"
+    val distPlanta = obra.distanciaPlantaDeTramo(t)
+    val distVigente = obra.distanciaDeTramo(t)
+    val distInicial = remember(t.id, t.distanciaManual) { t.distanciaManual?.let(::numero).orEmpty() }
+    var distancia by remember(t.id, t.distanciaManual) { mutableStateOf(distInicial) }
+    var nota by remember(t.id, t.nota) { mutableStateOf(t.nota) }
+    val cambioPendiente = distancia != distInicial || nota != t.nota
+    val b = Borrable(Borrable.Tipo.Tramo, t.id)
+
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Titulo("$nombreDesde ↔ $nombreHasta")
+                val sub = buildList {
+                    distVigente?.let { add("Distancia: ${metros(it)}") }
+                    if (t.distanciaManual != null && distPlanta != null) add("en planta: ${metros(distPlanta)}")
+                }.joinToString(" · ")
+                if (sub.isNotEmpty()) Nota(sub)
+            }
+            BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
+        }
+
+        ConEtiqueta("Colores de cable en este tramo (tocá para sumar o quitar)") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (colCable in ColorCable.entries) {
+                    val activo = colCable in t.colores
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (activo) c.acento else c.superficie)
+                            .border(1.dp, if (activo) c.acento else c.borde, CircleShape)
+                            .clickable {
+                                val lista = if (activo) t.colores - colCable else t.colores + colCable
+                                vm.cambiarColoresTramo(t.id, lista)
+                            }
+                            .testTag("color-cable-${colCable.codigo}")
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MuestraCable(colCable)
+                        Text(
+                            colCable.etiqueta,
+                            color = if (activo) c.sobreAcento else c.textoSuave,
+                            fontSize = 12.sp,
+                            fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ConEtiqueta("Distancia real (m)", Modifier.width(126.dp)) {
+                Campo(
+                    distancia,
+                    { distancia = it },
+                    distPlanta?.let { "Auto (${metros(it)})" } ?: "Auto",
+                    "tramo-distancia",
+                    Modifier.fillMaxWidth(),
+                    numerico = true,
+                )
+            }
+            ConEtiqueta("Nota", Modifier.weight(1f)) {
+                Campo(
+                    nota,
+                    { nota = it },
+                    "Por techo, caño 3/4…",
+                    "tramo-nota",
+                    Modifier.fillMaxWidth(),
+                    alTerminar = { vm.guardarTramo(t.id, distancia, nota) },
+                )
+            }
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (cambioPendiente) {
+                BotonPrincipal("Guardar", { vm.guardarTramo(t.id, distancia, nota) })
+            }
+            Boton("Conectar otro", { vm.elegirModo(Modo.Cablear()) }, icono = Iconos.Cable)
+            BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
+        }
+    }
+}
+
+/** Circulito de muestra de un cable (liso con borde o partido verde/amarillo para tierra). */
+@Composable
+private fun MuestraCable(colCable: ColorCable) {
+    val c = colores
+    Canvas(Modifier.size(12.dp)) {
+        val radio = size.minDimension / 2f
+        val centro = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(Color(colCable.argb), radio, centro)
+        val sec = colCable.argbSecundario
+        if (sec != null) {
+            drawArc(
+                color = Color(sec),
+                startAngle = -45f,
+                sweepAngle = 180f,
+                useCenter = true,
+            )
+        }
+        drawCircle(
+            if (c.esOscuro) Color(0x80FFFFFF) else Color(0x660F172A),
+            radio,
+            centro,
+            style = Stroke(1f * density),
+        )
     }
 }

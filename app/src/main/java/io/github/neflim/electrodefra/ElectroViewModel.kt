@@ -12,18 +12,23 @@ import androidx.lifecycle.AndroidViewModel
 import io.github.neflim.electrodefra.nucleo.Almacen
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
+import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.EstadoObra
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Historial
 import io.github.neflim.electrodefra.nucleo.Insumo
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
+import io.github.neflim.electrodefra.nucleo.LadoPared
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
 import io.github.neflim.electrodefra.nucleo.debeOfrecerPdfPresupuesto
+import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
 import io.github.neflim.electrodefra.nucleo.leerAjustePorcentaje
+import io.github.neflim.electrodefra.nucleo.leerAlturaOpcional
 import io.github.neflim.electrodefra.nucleo.leerAmperaje
 import io.github.neflim.electrodefra.nucleo.leerDias
+import io.github.neflim.electrodefra.nucleo.leerDistanciaTramoOpcional
 import io.github.neflim.electrodefra.nucleo.leerFechaOpcional
 import io.github.neflim.electrodefra.nucleo.leerLargoOpcional
 import io.github.neflim.electrodefra.nucleo.leerLimite
@@ -31,6 +36,7 @@ import io.github.neflim.electrodefra.nucleo.leerMetros
 import io.github.neflim.electrodefra.nucleo.leerPesos
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.nucleo.tramoEntre
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
 import kotlinx.coroutines.Dispatchers
@@ -42,21 +48,23 @@ enum class Pantalla { Obras, Obra, Ajustes }
 
 enum class Pestana { Plano, Circuitos, Tablero, Resumen }
 
-/** Qué hace un toque en el plano: elegir lo que hay, o poner un punto de ese tipo. */
+/** Qué hace un toque en el plano: elegir lo que hay, poner un punto o conectar cableado. */
 sealed interface Modo {
     data object Elegir : Modo
     data class Poner(val tipo: Long) : Modo
+    data class Cablear(val desdePuntoId: Long? = null) : Modo
 }
 
 /** Lo que está elegido en el plano. */
 sealed interface Seleccion {
     data class DeAmbiente(val id: Long) : Seleccion
     data class DePunto(val id: Long) : Seleccion
+    data class DeTramo(val id: Long) : Seleccion
 }
 
 /** Lo que se puede borrar. Borrar pide un segundo toque de confirmación. */
 data class Borrable(val tipo: Tipo, val id: Long, val extra: String = "") {
-    enum class Tipo { Obra, Ambiente, Punto, Circuito, Disyuntor, TipoPunto, Fondo, FotoPunto }
+    enum class Tipo { Obra, Ambiente, Punto, Circuito, Disyuntor, TipoPunto, Fondo, FotoPunto, Tramo, Puerta }
 }
 
 /** Foto de un punto abierta a pantalla completa en el visor con zoom. */
@@ -238,6 +246,10 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     var fondoVisible by mutableStateOf(true)
     var moverFondoActivo by mutableStateOf(false)
     var calibracion by mutableStateOf<Calibracion?>(null)
+    /** Atenúa/transparenta los ambientes del plano para ver el cableado con máxima claridad. */
+    var fondoPlanoAtenuado by mutableStateOf(false)
+    /** Últimos colores de cable elegidos para agilizar tramos consecutivos. */
+    var coloresCableActivos by mutableStateOf(ColorCable.POR_DEFECTO)
     /** Foto de punto abierta a pantalla completa, o `null`. */
     var fotoAbierta by mutableStateOf<FotoAbierta?>(null)
     /** Archivo temporal en `cacheDir/camara/` mientras está abierta la cámara (sobrevive a rotaciones). */
@@ -324,6 +336,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         val sigue = when (val s = seleccion) {
             is Seleccion.DeAmbiente -> o.ambiente(s.id) != null
             is Seleccion.DePunto -> o.punto(s.id) != null
+            is Seleccion.DeTramo -> o.tramo(s.id) != null
             null -> true
         }
         if (!sigue) seleccion = null
@@ -346,6 +359,7 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             vista = Vista()
             historial = Historial()
             fondoVisible = true
+            fondoPlanoAtenuado = false
         }
         obraId = id
         pestana = Pestana.Plano
@@ -505,12 +519,94 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Plano ----
 
     fun elegirModo(m: Modo) {
-        modo = if (modo == m) Modo.Elegir else m
+        val mismo = (modo == m) || (modo is Modo.Cablear && m is Modo.Cablear && m.desdePuntoId == null)
+        modo = if (mismo) Modo.Elegir else m
         seleccion = null
         quitarResaltado()
         cerrarPanelFondo()
         calibracion = null
         aConfirmar = null
+    }
+
+    fun alternarFondoAtenuado() {
+        fondoPlanoAtenuado = !fondoPlanoAtenuado
+        mensaje = Mensaje(
+            if (fondoPlanoAtenuado) "Fondo transparente: resalta el cableado" else "Fondo normal del plano",
+            false,
+        )
+    }
+
+    /** Inicia un tramo de cable saliendo directamente desde [puntoId]. */
+    fun iniciarCableDesde(puntoId: Long) {
+        seleccion = null
+        quitarResaltado()
+        cerrarPanelFondo()
+        calibracion = null
+        aConfirmar = null
+        modo = Modo.Cablear(puntoId)
+        mensaje = Mensaje("Tocá el segundo punto para conectar el cable", false)
+    }
+
+    /** Procesa el toque de una caja mientras el modo [Modo.Cablear] está activo. */
+    fun tocarPuntoParaCablear(puntoId: Long) {
+        val id = obraId ?: return
+        val o = obra ?: return
+        val desde = (modo as? Modo.Cablear)?.desdePuntoId
+        if (desde == null) {
+            modo = Modo.Cablear(puntoId)
+            val nombre = o.punto(puntoId)?.let { libro.tipo(it.tipo)?.nombre } ?: "Punto"
+            mensaje = Mensaje("Desde $nombre: tocá el segundo punto para conectar", false)
+            return
+        }
+        if (desde == puntoId) {
+            modo = Modo.Cablear(null)
+            return
+        }
+        val existente = o.tramoEntre(desde, puntoId)
+        if (existente != null) {
+            modo = Modo.Elegir
+            seleccion = Seleccion.DeTramo(existente.id)
+            mensaje = Mensaje("Esos puntos ya estaban conectados: podés editar sus colores acá", false)
+            return
+        }
+        var nuevoTramoId: Long? = null
+        val listo = modificar(registrarHistorial = true) { l ->
+            val nuevo = l.agregarTramo(id, desde, puntoId, coloresCableActivos)
+            val tramo = nuevo.obra(id)?.tramo(nuevo.ultimoId)
+            nuevoTramoId = tramo?.id
+            val distTexto = tramo?.let { nuevo.obra(id)?.distanciaDeTramo(it) }?.let { " (${metros(it)})" }.orEmpty()
+            nuevo to "Cable conectado$distTexto"
+        }
+        if (listo && nuevoTramoId != null) {
+            modo = Modo.Elegir
+            seleccion = Seleccion.DeTramo(nuevoTramoId!!)
+        }
+    }
+
+    fun cambiarColoresTramo(tramoId: Long, nuevosColores: List<ColorCable>) {
+        val id = obraId ?: return
+        val t = obra?.tramo(tramoId) ?: return
+        if (modificar(registrarHistorial = true) { l -> l.cambiarTramo(id, tramoId, nuevosColores, t.distanciaManual, t.nota) to null }) {
+            coloresCableActivos = nuevosColores.distinct()
+        }
+    }
+
+    fun guardarTramo(tramoId: Long, distanciaTexto: String, nota: String): Boolean {
+        val id = obraId ?: return false
+        val t = obra?.tramo(tramoId) ?: return false
+        return modificar(registrarHistorial = true) { l ->
+            val dist = leerDistanciaTramoOpcional(distanciaTexto)
+            l.cambiarTramo(id, tramoId, t.colores, dist, nota) to "Cable guardado"
+        }
+    }
+
+    fun agregarPuerta(ambienteId: Long, lado: LadoPared, posicionTexto: String, anchoTexto: String): Boolean {
+        val id = obraId ?: return false
+        return modificar(registrarHistorial = true) { l ->
+            val pos = leerMetros(posicionTexto, "distancia desde la esquina")
+            val ancho = leerMetros(anchoTexto, "ancho de la puerta")
+            l.agregarPuerta(id, ambienteId, lado, pos, ancho) to "Puerta agregada"
+        }
     }
 
     fun elegir(s: Seleccion?) {
@@ -620,11 +716,21 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Lo que se escribe en el panel del ambiente. */
-    fun guardarAmbiente(ambiente: Long, nombre: String, ancho: String, alto: String): Boolean {
+    fun guardarAmbiente(ambiente: Long, nombre: String, ancho: String, alto: String, alturaTecho: String = ""): Boolean {
         val id = obraId ?: return false
         return modificar(registrarHistorial = true) { l ->
             val a = l.obra(id)?.ambiente(ambiente) ?: throw Aviso("Ese ambiente ya no existe")
-            l.cambiarAmbiente(id, ambiente, nombre, leerMetros(ancho, "ancho"), leerMetros(alto, "largo"), a.circuito) to "Ambiente guardado"
+            val techo = leerAlturaOpcional(alturaTecho, "altura del techo", 1.5, 15.0)
+            l.cambiarAmbiente(
+                id,
+                ambiente,
+                nombre,
+                leerMetros(ancho, "ancho"),
+                leerMetros(alto, "largo"),
+                a.circuito,
+                alturaTecho = techo,
+                conservarAlturaTecho = false,
+            ) to "Ambiente guardado"
         }
     }
 
@@ -694,6 +800,16 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 nota ?: p.nota,
             )
             nuevo to if (nota != null) "Nota guardada" else avisoDeConteo(nuevo, punto)
+        }
+    }
+
+    fun guardarAlturaPunto(punto: Long, alturaTexto: String): Boolean {
+        val id = obraId ?: return false
+        return modificar(registrarHistorial = true) { l ->
+            val p = l.obra(id)?.punto(punto) ?: throw Aviso("Ese punto ya no existe")
+            val altura = leerAlturaOpcional(alturaTexto, "altura desde el piso", 0.0, 15.0)
+            l.cambiarPunto(id, punto, p.tipo, p.circuito, p.nota, alturaPiso = altura, conservarAltura = false) to
+                if (altura != null) "Altura guardada (${metros(altura)} del piso)" else "Altura quitada"
         }
     }
 
@@ -910,7 +1026,9 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             que.tipo == Borrable.Tipo.Ambiente ||
                 que.tipo == Borrable.Tipo.Punto ||
                 que.tipo == Borrable.Tipo.Circuito ||
-                que.tipo == Borrable.Tipo.Disyuntor
+                que.tipo == Borrable.Tipo.Disyuntor ||
+                que.tipo == Borrable.Tipo.Tramo ||
+                que.tipo == Borrable.Tipo.Puerta
             )
         val listo = modificar(registrarHistorial = enObra) { l ->
             when (que.tipo) {
@@ -922,9 +1040,13 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 Borrable.Tipo.TipoPunto -> l.borrarTipo(que.id)
                 Borrable.Tipo.Fondo -> l.quitarFondo(id ?: return@modificar l to null)
                 Borrable.Tipo.FotoPunto -> l.borrarFotoPunto(id ?: return@modificar l to null, que.id, que.extra)
+                Borrable.Tipo.Tramo -> l.borrarTramo(id ?: return@modificar l to null, que.id)
+                Borrable.Tipo.Puerta -> l.borrarPuerta(id ?: return@modificar l to null, que.id)
             } to when (que.tipo) {
                 Borrable.Tipo.Fondo -> "Foto quitada"
                 Borrable.Tipo.FotoPunto -> "Foto borrada"
+                Borrable.Tipo.Tramo -> "Cable borrado"
+                Borrable.Tipo.Puerta -> "Puerta borrada"
                 else -> "Borrado"
             }
         }
@@ -937,10 +1059,11 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 formObra.cerrar()
                 if (ofrecerPdfPresupuestoId == que.id) ofrecerPdfPresupuestoId = null
             }
-            Borrable.Tipo.Ambiente, Borrable.Tipo.Punto -> {
+            Borrable.Tipo.Ambiente, Borrable.Tipo.Punto, Borrable.Tipo.Tramo -> {
                 seleccion = null
                 if (fotoAbierta?.puntoId == que.id) fotoAbierta = null
             }
+            Borrable.Tipo.Puerta -> Unit
             Borrable.Tipo.Circuito -> {
                 formCircuito.cerrar()
                 if (circuitoResaltado == que.id) quitarResaltado()

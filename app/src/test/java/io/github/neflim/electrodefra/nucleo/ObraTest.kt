@@ -1236,4 +1236,44 @@ class ObraTest {
             carpeta.deleteRecursively()
         }
     }
+
+    @Test
+    fun cableadoConColoresDistanciaManualDuplicadoYJson() {
+        var (l, obra, _) = conObra()
+        l = l.agregarAmbiente(obra, 2.0, 1.5, ancho = 4.0, alto = 3.0) // 0..4 x 0..3
+        val living = l.ultimoId
+        l = l.agregarPunto(obra, toma, 0.5, 1.0)
+        val p1 = l.ultimoId
+        l = l.agregarPunto(obra, luz, 3.5, 1.0)
+        val p2 = l.ultimoId
+
+        val colores = listOf(ColorCable.Negro, ColorCable.Azul, ColorCable.Tierra, ColorCable.Violeta)
+        l = l.agregarTramo(obra, p1, p2, colores)
+        val tramoId = l.ultimoId
+        val o = l.obra(obra)!!
+        val tramo = o.tramo(tramoId)!!
+        assertEquals(3.0, o.distanciaPlantaDeTramo(tramo)!!, 0.001)
+        assertEquals(3.0, o.distanciaDeTramo(tramo)!!, 0.001)
+        assertEquals(tramoId, o.tramoEntre(p2, p1)?.id)
+
+        // Distancia manual (ej. sube y baja por techo) pisa la automática de planta.
+        l = l.cambiarTramo(obra, tramoId, listOf(ColorCable.Rojo, ColorCable.Blanco, ColorCable.Amarillo), 5.4, "Por cielorraso")
+        assertEquals(5.4, l.obra(obra)!!.distanciaDeTramo(l.obra(obra)!!.tramo(tramoId)!!)!!, 0.001)
+
+        // Duplicar ambiente copia también el tramo interno conectado a los nuevos puntos.
+        val dup = l.duplicarAmbiente(obra, living)
+        assertEquals(2, dup.obra(obra)!!.tramos.size)
+
+        // Persistencia ida y vuelta en JSON v9.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        val tVuelta = vuelta.obra(obra)!!.tramo(tramoId)!!
+        assertEquals(listOf(ColorCable.Rojo, ColorCable.Blanco, ColorCable.Amarillo), tVuelta.colores)
+        assertEquals(5.4, tVuelta.distanciaManual!!, 0.001)
+        assertEquals("Por cielorraso", tVuelta.nota)
+
+        // Borrar un punto elimina automáticamente sus tramos conectados.
+        val sinP1 = vuelta.borrarPunto(obra, p1)
+        assertTrue(sinP1.obra(obra)!!.tramos.isEmpty())
+    }
 }
