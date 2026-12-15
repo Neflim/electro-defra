@@ -5,6 +5,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.LocalDate
@@ -159,7 +160,13 @@ class Almacen(private val carpeta: File) {
         val tieneFotos = carpetaFotos.listFiles()?.isNotEmpty() == true
         if (!archivo.exists() && !tieneFondos && !tieneFotos) return
         respaldos.mkdirs()
-        val respaldo = File(respaldos, "antes-de-restaurar-${System.currentTimeMillis()}.zip")
+        val marca = System.currentTimeMillis()
+        var respaldo = File(respaldos, "antes-de-restaurar-$marca-00.zip")
+        var n = 1
+        while (respaldo.exists()) {
+            respaldo = File(respaldos, "antes-de-restaurar-$marca-${n.toString().padStart(2, '0')}.zip")
+            n++
+        }
         ZipOutputStream(FileOutputStream(respaldo)).use { zip ->
             if (archivo.isFile) agregarArchivoAlZip(zip, "datos.json", archivo)
             carpetaFondos.listFiles()?.filter { it.isFile }?.forEach {
@@ -169,6 +176,7 @@ class Almacen(private val carpeta: File) {
                 agregarArchivoAlZip(zip, "fotos/${it.name}", it)
             }
         }
+        recortarRespaldos("antes-de-restaurar-", ".zip", MAX_RESPALDOS_RESTAURACION)
     }
 
     private fun reemplazarCarpeta(origen: File, destino: File) {
@@ -188,7 +196,20 @@ class Almacen(private val carpeta: File) {
         if (!archivo.exists()) return
         respaldos.mkdirs()
         val copia = File(respaldos, "datos-${LocalDate.now()}.json")
-        if (!copia.exists()) archivo.copyTo(copia)
+        if (!copia.exists()) {
+            archivo.copyTo(copia)
+            recortarRespaldos("datos-", ".json", MAX_RESPALDOS_DIARIOS)
+        }
+    }
+
+    /** Conserva solo los últimos [maximo] respaldos de ese tipo para no llenar el celular. */
+    private fun recortarRespaldos(prefijo: String, sufijo: String, maximo: Int) {
+        val lista = respaldos.listFiles { f ->
+            f.isFile && f.name.startsWith(prefijo) && f.name.endsWith(sufijo)
+        }?.sortedByDescending { it.name } ?: return
+        for (viejo in lista.drop(maximo)) {
+            viejo.delete()
+        }
     }
 
     /** Escribe aparte y recién ahí reemplaza, así un corte no deja los datos por la mitad. */
@@ -199,12 +220,21 @@ class Almacen(private val carpeta: File) {
             it.write(libro.aJson().toByteArray(Charsets.UTF_8))
             it.fd.sync()
         }
-        Files.move(
-            temporal.toPath(),
-            archivo.toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE,
-        )
+        try {
+            Files.move(
+                temporal.toPath(),
+                archivo.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporal.toPath(), archivo.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    companion object {
+        const val MAX_RESPALDOS_DIARIOS = 14
+        const val MAX_RESPALDOS_RESTAURACION = 3
     }
 }
 

@@ -1,7 +1,5 @@
 package io.github.neflim.electrodefra.nucleo
 
-import java.text.Normalizer
-
 // Reglas de verificación eléctrica sobre una obra. Cada regla es una función pura
 // para poder probarla por separado y que la persona pueda ignorar avisos puntuales.
 
@@ -28,15 +26,23 @@ fun Obra.avisosActivos(tipos: List<TipoPunto>): List<AvisoObra> =
 fun Obra.avisosOcultos(tipos: List<TipoPunto>): List<AvisoObra> =
     avisos(tipos).filter { it.clave in avisosIgnorados }
 
+/** Devuelve `(activos, ocultos)` calculando las reglas una sola vez. */
+fun Obra.avisosSeparados(tipos: List<TipoPunto>): Pair<List<AvisoObra>, List<AvisoObra>> =
+    avisos(tipos).partition { it.clave !in avisosIgnorados }
+
 /** Regla 1: toma de uso general puesta en un circuito de tipo Luces. */
 fun avisosTomaEnCircuitoDeLuces(obra: Obra, tipos: List<TipoPunto>): List<AvisoObra> {
     val tiposPorId = tipos.associateBy { it.id }
+    val circuitosPorId = obra.circuitos.associateBy { it.id }
+    val circPorAmb = obra.circuitosDeAmbientes()
     val candidatos = obra.puntos.mapNotNull { p ->
         val t = tiposPorId[p.tipo] ?: return@mapNotNull null
         if (!esTipoTomaComun(t)) return@mapNotNull null
-        val c = obra.circuito(obra.circuitoDe(p)) ?: return@mapNotNull null
+        val amb = obra.ambienteEn(p.x, p.y)
+        val cid = p.circuito?.takeIf { it in circuitosPorId } ?: amb?.let { circPorAmb[it.id] }
+        val c = circuitosPorId[cid] ?: return@mapNotNull null
         if (c.tipo != TipoCircuito.Luces) return@mapNotNull null
-        Triple(c, obra.ambienteEn(p.x, p.y), t)
+        Triple(c, amb, t)
     }
     return candidatos.groupBy { (c, amb, t) -> Triple(c.id, amb?.id, t.id) }.values.map { grupo ->
         val (c, amb, t) = grupo.first()
@@ -54,12 +60,16 @@ fun avisosTomaEnCircuitoDeLuces(obra: Obra, tipos: List<TipoPunto>): List<AvisoO
 /** Regla 2: luz puesta en un circuito de tipo Tomas. */
 fun avisosLuzEnCircuitoDeTomas(obra: Obra, tipos: List<TipoPunto>): List<AvisoObra> {
     val tiposPorId = tipos.associateBy { it.id }
+    val circuitosPorId = obra.circuitos.associateBy { it.id }
+    val circPorAmb = obra.circuitosDeAmbientes()
     val candidatos = obra.puntos.mapNotNull { p ->
         val t = tiposPorId[p.tipo] ?: return@mapNotNull null
         if (!esTipoLuz(t)) return@mapNotNull null
-        val c = obra.circuito(obra.circuitoDe(p)) ?: return@mapNotNull null
+        val amb = obra.ambienteEn(p.x, p.y)
+        val cid = p.circuito?.takeIf { it in circuitosPorId } ?: amb?.let { circPorAmb[it.id] }
+        val c = circuitosPorId[cid] ?: return@mapNotNull null
         if (c.tipo != TipoCircuito.Tomas) return@mapNotNull null
-        Triple(c, obra.ambienteEn(p.x, p.y), t)
+        Triple(c, amb, t)
     }
     return candidatos.groupBy { (c, amb, t) -> Triple(c.id, amb?.id, t.id) }.values.map { grupo ->
         val (c, amb, t) = grupo.first()
@@ -77,12 +87,16 @@ fun avisosLuzEnCircuitoDeTomas(obra: Obra, tipos: List<TipoPunto>): List<AvisoOb
 /** Regla 3: toma especial puesta en un circuito común (Luces o Tomas) en vez de Especial. */
 fun avisosTomaEspecialEnCircuitoComun(obra: Obra, tipos: List<TipoPunto>): List<AvisoObra> {
     val tiposPorId = tipos.associateBy { it.id }
+    val circuitosPorId = obra.circuitos.associateBy { it.id }
+    val circPorAmb = obra.circuitosDeAmbientes()
     val candidatos = obra.puntos.mapNotNull { p ->
         val t = tiposPorId[p.tipo] ?: return@mapNotNull null
         if (!esTipoTomaEspecial(t)) return@mapNotNull null
-        val c = obra.circuito(obra.circuitoDe(p)) ?: return@mapNotNull null
+        val amb = obra.ambienteEn(p.x, p.y)
+        val cid = p.circuito?.takeIf { it in circuitosPorId } ?: amb?.let { circPorAmb[it.id] }
+        val c = circuitosPorId[cid] ?: return@mapNotNull null
         if (c.tipo != TipoCircuito.Luces && c.tipo != TipoCircuito.Tomas) return@mapNotNull null
-        Triple(c, obra.ambienteEn(p.x, p.y), t)
+        Triple(c, amb, t)
     }
     return candidatos.groupBy { (c, amb, t) -> Triple(c.id, amb?.id, t.id) }.values.map { grupo ->
         val (c, amb, t) = grupo.first()
@@ -145,23 +159,18 @@ fun avisosTableroDisyuntor(obra: Obra): List<AvisoObra> {
 
 private fun esTipoLuz(t: TipoPunto): Boolean {
     if (t.id == 2L) return true
-    val n = normalizarTexto(t.nombre)
+    val n = sinTildes(t.nombre)
     return "luz" in n || "ilumin" in n
 }
 
 private fun esTipoTomaEspecial(t: TipoPunto): Boolean {
     if (t.id == 5L) return true
-    val n = normalizarTexto(t.nombre)
+    val n = sinTildes(t.nombre)
     return "toma" in n && "especial" in n
 }
 
 private fun esTipoTomaComun(t: TipoPunto): Boolean {
     if (esTipoTomaEspecial(t)) return false
     if (t.id == 3L) return true
-    return "toma" in normalizarTexto(t.nombre)
+    return "toma" in sinTildes(t.nombre)
 }
-
-private fun normalizarTexto(texto: String): String =
-    Normalizer.normalize(texto.trim(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        .lowercase()

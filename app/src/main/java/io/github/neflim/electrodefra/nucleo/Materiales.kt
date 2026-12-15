@@ -1,6 +1,5 @@
 package io.github.neflim.electrodefra.nucleo
 
-import java.text.Normalizer
 import kotlin.math.ceil
 
 // Materiales asociados a cada tipo de punto y cálculo total de materiales de la obra.
@@ -57,11 +56,7 @@ fun validarInsumos(lista: List<Insumo>): List<Insumo> = lista.map { insumo ->
 }
 
 /** Clave normalizada para unificar nombres iguales aunque difieran en mayúsculas o espacios. */
-fun claveMaterial(nombre: String): String =
-    Normalizer.normalize(nombre.trim(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        .lowercase()
-        .replace(Regex("\\s+"), " ")
+fun claveMaterial(nombre: String): String = normalizarEspacios(nombre)
 
 /** Nombre del material de térmica según amperaje. */
 fun nombreMaterialTermica(amperaje: Int?): String =

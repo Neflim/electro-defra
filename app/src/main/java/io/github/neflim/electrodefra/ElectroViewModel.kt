@@ -281,9 +281,12 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         return try {
             val anterior = libro
             val (nuevo, texto) = cambio(anterior)
-            almacen.guardar(nuevo)
-            libro = nuevo
-            historial = if (registrarHistorial) historial.registrar(anterior, nuevo) else Historial()
+            // Si no cambió ningún dato real, evitamos escribir y sincronizar disco al pedo.
+            if (nuevo != anterior) {
+                almacen.guardar(nuevo)
+                libro = nuevo
+                historial = if (registrarHistorial) historial.registrar(anterior, nuevo) else Historial()
+            }
             if (texto != null) mensaje = Mensaje(texto, false)
             true
         } catch (e: Aviso) {

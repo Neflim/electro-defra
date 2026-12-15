@@ -21,6 +21,23 @@ android {
         versionName = "1.0.0-build.$compilacion"
     }
 
+    androidResources {
+        // La app está solo en castellano: evita meter traducciones de ~80 idiomas de AndroidX/Material3.
+        localeFilters += listOf("es")
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "/META-INF/androidx/**",
+                "/META-INF/*.version",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "DebugProbesKt.bin",
+            )
+        }
+    }
+
     signingConfigs {
         if (!firmaArchivo.isNullOrBlank()) {
             create("propia") {
@@ -36,6 +53,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Sin clave propia se firma con una temporal (ver README).
             signingConfig = signingConfigs.findByName("propia") ?: signingConfigs.getByName("debug")

@@ -12,6 +12,7 @@ import androidx.core.content.FileProvider
 import io.github.neflim.electrodefra.nucleo.Aviso
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.max
@@ -53,6 +54,8 @@ fun importarFotoPunto(contexto: Context, uri: Uri, nombreArchivo: String): Strin
 /** Crea un archivo temporal en `cacheDir/camara/` y su Uri de FileProvider para `TakePicture`. */
 fun crearDestinoCamara(contexto: Context): Pair<File, Uri> {
     val carpeta = File(contexto.cacheDir, "camara").apply { mkdirs() }
+    val corte = System.currentTimeMillis() - 60 * 60 * 1000L
+    carpeta.listFiles()?.forEach { if (it.isFile && it.lastModified() < corte) it.delete() }
     val archivo = File(carpeta, "captura-${System.currentTimeMillis()}.jpg")
     val uri = FileProvider.getUriForFile(contexto, "${contexto.packageName}.archivos", archivo)
     return archivo to uri
@@ -157,12 +160,16 @@ private fun importarImagen(
             }
             out.fd.sync()
         }
-        Files.move(
-            temporal.toPath(),
-            destino.toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE,
-        )
+        try {
+            Files.move(
+                temporal.toPath(),
+                destino.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporal.toPath(), destino.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     } finally {
         finalBitmap.recycle()
         if (temporal.exists()) temporal.delete()

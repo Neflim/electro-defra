@@ -1178,4 +1178,62 @@ class ObraTest {
         assertFalse(debeOfrecerPdfPresupuesto(EstadoObra.Relevada, EstadoObra.EnCurso))
         assertFalse(debeOfrecerPdfPresupuesto(null, EstadoObra.Presupuestada))
     }
+
+    @Test
+    fun porTipoEnAmbienteAvisosSeparadosYJsonConDiasNulo() {
+        var (l, obra, c1) = conObra()
+        l = l.cambiarCircuito(obra, c1, "Luces", 0, 15, TipoCircuito.Luces, 10)
+        l = l.agregarAmbiente(obra, 1.5, 1.5) // Cocina: 0..3
+        val cocina = l.ultimoId
+        l = l.cambiarAmbiente(obra, cocina, "Cocina", 3.0, 3.0, c1)
+        l = l.agregarPunto(obra, luz, 1.0, 1.0)
+        l = l.agregarPunto(obra, toma, 2.0, 2.0) // dispara aviso toma-en-luces
+        l = l.agregarPunto(obra, toma, 10.0, 10.0) // afuera de Cocina
+
+        val o = l.obra(obra)!!
+        assertEquals(mapOf(luz to 1, toma to 1), o.porTipoEnAmbiente(cocina))
+
+        val (act1, ocu1) = o.avisosSeparados(l.tipos)
+        assertEquals(1, act1.size)
+        assertTrue(ocu1.isEmpty())
+
+        val l2 = l.ignorarAviso(obra, act1.single().clave)
+        val (act2, ocu2) = l2.obra(obra)!!.avisosSeparados(l2.tipos)
+        assertTrue(act2.isEmpty())
+        assertEquals(1, ocu2.size)
+
+        // JSON con `"dias": null` no produce NaN ni falla al cargar.
+        val jsonRoto = l.aJson().replace("\"dias\": 1", "\"dias\": null")
+        val cargado = libroDesdeJson(jsonRoto)
+        assertEquals(1.0, cargado.obra(obra)!!.presupuesto.diasTrabajo, 0.0)
+    }
+
+    @Test
+    fun almacenRotaRespaldosDeRestauracionYDiarios() {
+        val carpeta = Files.createTempDirectory("electro-rotacion").toFile()
+        try {
+            val almacen = Almacen(carpeta)
+            val (l, _, _) = conObra()
+            almacen.guardar(l)
+            val json = l.aJson()
+
+            // 5 restauraciones seguidas conservan como máximo MAX_RESPALDOS_RESTAURACION (.zip).
+            repeat(5) { almacen.restaurar(json) }
+            val dirRespaldos = File(carpeta, "respaldos")
+            val zips = dirRespaldos.listFiles { f -> f.name.startsWith("antes-de-restaurar-") && f.name.endsWith(".zip") }.orEmpty()
+            assertEquals(Almacen.MAX_RESPALDOS_RESTAURACION, zips.size)
+
+            // Simulamos 16 respaldos diarios previos: al guardar hoy, recorta a MAX_RESPALDOS_DIARIOS.
+            for (dia in 1..16) {
+                File(dirRespaldos, "datos-2026-01-${dia.toString().padStart(2, '0')}.json").writeText(json)
+            }
+            File(dirRespaldos, "datos-${LocalDate.now()}.json").delete()
+            almacen.guardar(l)
+            val diarios = dirRespaldos.listFiles { f -> f.name.startsWith("datos-") && f.name.endsWith(".json") }.orEmpty()
+            assertEquals(Almacen.MAX_RESPALDOS_DIARIOS, diarios.size)
+            assertTrue(File(dirRespaldos, "datos-${LocalDate.now()}.json").exists())
+        } finally {
+            carpeta.deleteRecursively()
+        }
+    }
 }

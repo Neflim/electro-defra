@@ -1,6 +1,5 @@
 package io.github.neflim.electrodefra.nucleo
 
-import java.text.Normalizer
 import java.time.format.DateTimeFormatter
 import kotlin.math.max
 import kotlin.math.min
@@ -8,6 +7,7 @@ import kotlin.math.min
 // El resumen en texto, para mandarlo por WhatsApp o guardarlo, y utilidades para exportar el plano.
 
 private val FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val REGEX_SLUG = Regex("[^a-z0-9]+")
 
 /**
  * Cómo encuadrar una obra (en metros) dentro de un rectángulo en pantalla o PDF (en puntos),
@@ -78,14 +78,11 @@ fun Obra.fotosParaPdf(): List<FotoParaPdf> {
     }
 }
 
-private fun slugNombreObra(obra: Obra): String {
-    val sinAcentos = Normalizer.normalize(obra.nombre.trim(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-    return sinAcentos.lowercase()
-        .replace(Regex("[^a-z0-9]+"), "-")
+private fun slugNombreObra(obra: Obra): String =
+    sinTildes(obra.nombre)
+        .replace(REGEX_SLUG, "-")
         .trim('-')
         .take(50)
-}
 
 /** Nombre de archivo seguro para compartir el PDF del plano: «Casa de Pérez» → «plano-casa-de-perez.pdf». */
 fun nombreArchivoPdf(obra: Obra): String {

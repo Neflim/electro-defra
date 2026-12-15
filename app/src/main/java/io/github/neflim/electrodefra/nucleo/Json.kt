@@ -228,8 +228,9 @@ fun libroDesdeJson(texto: String): Libro {
             presupuesto = o.optJSONObject("presupuesto")?.let { pr ->
                 val validoStr = if (pr.isNull("validoHasta") || !pr.has("validoHasta")) null else pr.optString("validoHasta", "")
                 val valido = validoStr?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
+                val dias = pr.doubleONull("dias")?.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
                 DatosPresupuesto(
-                    diasTrabajo = pr.optDouble("dias", 1.0),
+                    diasTrabajo = dias,
                     ajustePorcentaje = pr.optInt("ajuste", 0),
                     validoHasta = valido,
                 )

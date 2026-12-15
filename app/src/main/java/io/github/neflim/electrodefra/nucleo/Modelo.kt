@@ -231,7 +231,20 @@ data class Obra(
      * El ambiente de un lugar. Si hay uno adentro de otro (la cocina dentro del
      * sector 2), es el más chico.
      */
-    fun ambienteEn(x: Double, y: Double): Ambiente? = ambientesEn(x, y).firstOrNull()
+    fun ambienteEn(x: Double, y: Double): Ambiente? {
+        var mejor: Ambiente? = null
+        var mejorSup = Double.POSITIVE_INFINITY
+        for (a in ambientes) {
+            if (a.contiene(x, y)) {
+                val sup = a.superficie
+                if (sup < mejorSup) {
+                    mejor = a
+                    mejorSup = sup
+                }
+            }
+        }
+        return mejor
+    }
 
     /**
      * El circuito de un punto: el que se le eligió, o el del ambiente donde está.
@@ -248,8 +261,32 @@ data class Obra(
      * dentro del sector 2). `null` si no tiene ninguno.
      */
     fun circuitoDeAmbiente(a: Ambiente): Long? {
-        if (a.circuito != null && circuito(a.circuito) != null) return a.circuito
-        return contenedores(a).firstNotNullOfOrNull { c -> c.circuito?.takeIf { circuito(it) != null } }
+        val idsValidos = circuitos.map { it.id }.toSet()
+        return circuitoDeAmbienteConIds(a, idsValidos)
+    }
+
+    internal fun circuitoDeAmbienteConIds(a: Ambiente, idsCircuitos: Set<Long>): Long? {
+        if (a.circuito != null && a.circuito in idsCircuitos) return a.circuito
+        var mejorCircuito: Long? = null
+        var mejorSup = Double.POSITIVE_INFINITY
+        val supA = a.superficie
+        for (c in ambientes) {
+            val idCirc = c.circuito
+            if (c.id != a.id && idCirc != null && idCirc in idsCircuitos) {
+                val supC = c.superficie
+                if (supC >= supA && supC < mejorSup && c.rodea(a)) {
+                    mejorCircuito = idCirc
+                    mejorSup = supC
+                }
+            }
+        }
+        return mejorCircuito
+    }
+
+    /** Mapa `ambienteId -> circuitoId` ya resuelto (incluyendo herencia de sectores). */
+    fun circuitosDeAmbientes(): Map<Long, Long?> {
+        val idsCircuitos = circuitos.map { it.id }.toSet()
+        return ambientes.associate { it.id to circuitoDeAmbienteConIds(it, idsCircuitos) }
     }
 
     /** Los ambientes que tienen adentro a este, del más chico al más grande. */
@@ -271,18 +308,35 @@ data class Obra(
 
     fun estados(tipos: List<TipoPunto>): List<EstadoCircuito> {
         val cuentan = tipos.filter { it.cuenta }.map { it.id }.toSet()
-        val deCadaUno = puntos.groupBy { circuitoDe(it) }
+        val idsCircuitos = circuitos.map { it.id }.toSet()
+        val circPorAmb = ambientes.associate { it.id to circuitoDeAmbienteConIds(it, idsCircuitos) }
+        val puntosPorCirc = HashMap<Long, MutableList<Punto>>()
+        val ambsPorCirc = HashMap<Long, LinkedHashMap<Long, String>>()
+        for (a in ambientes) {
+            val cid = a.circuito ?: continue
+            if (cid in idsCircuitos) {
+                ambsPorCirc.getOrPut(cid) { LinkedHashMap() }[a.id] = a.nombre
+            }
+        }
+        for (p in puntos) {
+            val amb = ambienteEn(p.x, p.y)
+            val cid = if (p.circuito != null && p.circuito in idsCircuitos) {
+                p.circuito
+            } else {
+                amb?.let { circPorAmb[it.id] }
+            } ?: continue
+            puntosPorCirc.getOrPut(cid) { mutableListOf() }.add(p)
+            if (amb != null) {
+                ambsPorCirc.getOrPut(cid) { LinkedHashMap() }.putIfAbsent(amb.id, amb.nombre)
+            }
+        }
         return circuitos.map { c ->
-            val suyos = deCadaUno[c.id].orEmpty()
-            val nombres = (
-                ambientes.filter { it.circuito == c.id } +
-                    suyos.mapNotNull { ambienteEn(it.x, it.y) }
-                ).distinctBy { it.id }.map { it.nombre }
+            val suyos = puntosPorCirc[c.id].orEmpty()
             EstadoCircuito(
                 circuito = c,
                 bocas = suyos.count { it.tipo in cuentan },
                 porTipo = suyos.groupingBy { it.tipo }.eachCount(),
-                ambientes = nombres,
+                ambientes = ambsPorCirc[c.id]?.values?.toList().orEmpty(),
             )
         }
     }
@@ -290,11 +344,29 @@ data class Obra(
     /** Los puntos que suman bocas pero no tienen ningún circuito. */
     fun sinCircuito(tipos: List<TipoPunto>): List<Punto> {
         val cuentan = tipos.filter { it.cuenta }.map { it.id }.toSet()
-        return puntos.filter { it.tipo in cuentan && circuitoDe(it) == null }
+        val idsCircuitos = circuitos.map { it.id }.toSet()
+        val circPorAmb = ambientes.associate { it.id to circuitoDeAmbienteConIds(it, idsCircuitos) }
+        return puntos.filter { p ->
+            if (p.tipo !in cuentan) return@filter false
+            if (p.circuito != null && p.circuito in idsCircuitos) return@filter false
+            val amb = ambienteEn(p.x, p.y)
+            amb == null || circPorAmb[amb.id] == null
+        }
     }
 
     /** Cuántos circuitos se pasaron del límite. */
     fun pasados(tipos: List<TipoPunto>): Int = estados(tipos).count { it.pasado }
+
+    /** Cantidad de puntos por tipo que pertenecen a un único ambiente. */
+    fun porTipoEnAmbiente(ambienteId: Long): Map<Long, Int> {
+        val conteo = LinkedHashMap<Long, Int>()
+        for (p in puntos) {
+            if (ambienteEn(p.x, p.y)?.id == ambienteId) {
+                conteo[p.tipo] = (conteo[p.tipo] ?: 0) + 1
+            }
+        }
+        return conteo
+    }
 
     /** Lo que hay en cada ambiente, más lo que quedó afuera (si hay algo). */
     fun resumenPorAmbiente(): List<ResumenAmbiente> {
@@ -316,21 +388,25 @@ data class Obra(
     fun puntosConNotaOFoto(tipos: List<TipoPunto>, consulta: String = ""): List<Punto> {
         val ordenAmbiente = ambientes.mapIndexed { idx, a -> a.id to idx }.toMap()
         val tiposPorId = tipos.associateBy { it.id }
-        val q = normalizarBusqueda(consulta)
-        return puntos
-            .filter { it.nota.isNotBlank() || it.fotos.isNotEmpty() }
-            .filter { p ->
-                if (q.isEmpty()) {
-                    true
-                } else {
-                    val amb = ambienteEn(p.x, p.y)?.nombre ?: "Fuera de los ambientes"
-                    val tipo = tiposPorId[p.tipo]
-                    val circ = circuito(circuitoDe(p))?.nombre.orEmpty()
-                    val texto = "${p.nota} $amb ${tipo?.nombre.orEmpty()} ${tipo?.letra.orEmpty()} $circ"
-                    normalizarBusqueda(texto).contains(q)
-                }
+        val circuitosPorId = circuitos.associateBy { it.id }
+        val circPorAmb = circuitosDeAmbientes()
+        val q = sinTildes(consulta)
+        val candidatos = mutableListOf<Pair<Punto, Int>>()
+        for (p in puntos) {
+            if (p.nota.isBlank() && p.fotos.isEmpty()) continue
+            val amb = ambienteEn(p.x, p.y)
+            if (q.isNotEmpty()) {
+                val nombreAmb = amb?.nombre ?: "Fuera de los ambientes"
+                val tipo = tiposPorId[p.tipo]
+                val cid = p.circuito?.takeIf { it in circuitosPorId } ?: amb?.let { circPorAmb[it.id] }
+                val nombreCirc = cid?.let { circuitosPorId[it]?.nombre }.orEmpty()
+                val texto = "${p.nota} $nombreAmb ${tipo?.nombre.orEmpty()} ${tipo?.letra.orEmpty()} $nombreCirc"
+                if (!sinTildes(texto).contains(q)) continue
             }
-            .sortedBy { p -> ambienteEn(p.x, p.y)?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE }
+            candidatos.add(p to (amb?.let { ordenAmbiente[it.id] } ?: Int.MAX_VALUE))
+        }
+        candidatos.sortBy { it.second }
+        return candidatos.map { it.first }
     }
 }
 
@@ -887,10 +963,18 @@ fun leerAmperaje(texto: String, cual: String = "térmica"): Int? {
 fun leerLargoOpcional(texto: String): Double? =
     if (texto.isBlank()) null else leerMetros(texto, "largo")
 
-private fun normalizarBusqueda(texto: String): String =
+private val REGEX_TILDES = Regex("\\p{InCombiningDiacriticalMarks}+")
+private val REGEX_ESPACIOS = Regex("\\s+")
+
+/** Normaliza texto para comparaciones y búsquedas sin distinguir mayúsculas ni tildes. */
+internal fun sinTildes(texto: String): String =
     Normalizer.normalize(texto.trim(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        .replace(REGEX_TILDES, "")
         .lowercase()
+
+/** Como [sinTildes], además colapsando espacios repetidos en uno solo. */
+internal fun normalizarEspacios(texto: String): String =
+    sinTildes(texto).replace(REGEX_ESPACIOS, " ")
 
 private val SUFIJO_COPIA = Regex("""\s+\(\d+\)$""")
 
