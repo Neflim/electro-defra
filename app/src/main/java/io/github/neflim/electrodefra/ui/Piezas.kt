@@ -22,13 +22,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun Tarjeta(
@@ -159,11 +169,36 @@ fun Campo(
     val foco = LocalFocusManager.current
     val forma = RoundedCornerShape(12.dp)
     val teclado = tipoTeclado ?: if (numerico) KeyboardType.Decimal else KeyboardType.Text
+    val estado = rememberTextFieldState(valor)
+    val valorActual by rememberUpdatedState(valor)
+    val alCambiarActual by rememberUpdatedState(alCambiar)
+    val alTerminarActual by rememberUpdatedState(alTerminar)
+
+    // Propaga lo que escribe la persona; si el llamador filtra o transforma el texto (ej. dígitos o mayúsculas),
+    // re-sincroniza tras el frame para no dejar caracteres descartados en pantalla.
+    LaunchedEffect(estado) {
+        snapshotFlow { estado.text.toString() }.collectLatest { escrito ->
+            if (escrito != valorActual) {
+                alCambiarActual(escrito)
+                withFrameNanos { }
+                if (estado.text.toString() == escrito && valorActual != escrito) {
+                    estado.setTextAndPlaceCursorAtEnd(valorActual)
+                }
+            }
+        }
+    }
+
+    // Refleja cambios externos de `valor` (al elegir otro ambiente/punto, deshacer o limpiar un formulario).
+    LaunchedEffect(valor) {
+        if (estado.text.toString() != valor) {
+            estado.setTextAndPlaceCursorAtEnd(valor)
+        }
+    }
+
     BasicTextField(
-        value = valor,
-        onValueChange = alCambiar,
+        state = estado,
         modifier = modifier.testTag(etiqueta).semantics { contentDescription = ayuda },
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = TextStyle(color = c.texto, fontSize = 16.sp),
         cursorBrush = SolidColor(c.acento),
         keyboardOptions = KeyboardOptions(
@@ -171,13 +206,15 @@ fun Campo(
             keyboardType = teclado,
             imeAction = if (alTerminar != null) ImeAction.Done else ImeAction.Next,
         ),
-        keyboardActions = KeyboardActions(
-            onDone = {
+        onKeyboardAction = if (alTerminar != null) {
+            KeyboardActionHandler {
                 foco.clearFocus()
-                alTerminar?.invoke()
-            },
-        ),
-        decorationBox = { interior ->
+                alTerminarActual?.invoke()
+            }
+        } else {
+            null
+        },
+        decorator = TextFieldDecorator { interior ->
             Row(
                 Modifier
                     .clip(forma)
@@ -188,7 +225,7 @@ fun Campo(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.weight(1f)) {
-                    if (valor.isEmpty()) Text(ayuda, color = c.gris.copy(alpha = 0.7f), fontSize = 16.sp, maxLines = 1)
+                    if (estado.text.isEmpty()) Text(ayuda, color = c.gris.copy(alpha = 0.7f), fontSize = 16.sp, maxLines = 1)
                     interior()
                 }
                 alFinal?.invoke()
