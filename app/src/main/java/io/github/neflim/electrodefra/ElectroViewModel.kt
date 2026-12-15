@@ -15,6 +15,7 @@ import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
 import io.github.neflim.electrodefra.nucleo.EstadoObra
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Historial
+import io.github.neflim.electrodefra.nucleo.Insumo
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
@@ -139,6 +140,29 @@ class FormTipo {
     var letra by mutableStateOf("")
     var color by mutableStateOf(0)
     var cuenta by mutableStateOf(true)
+    var materiales by mutableStateOf<List<Insumo>>(emptyList())
+    var nuevoMaterialNombre by mutableStateOf("")
+    var nuevoMaterialCantidad by mutableStateOf("1")
+
+    fun agregarMaterial(): String? {
+        val mat = nuevoMaterialNombre.trim()
+        if (mat.isEmpty()) return "Escribí el nombre del material"
+        val cant = nuevoMaterialCantidad.trim().toIntOrNull()
+        if (cant == null || cant !in 1..999) return "La cantidad tiene que ser entre 1 y 999"
+        val existente = materiales.indexOfFirst { it.material.equals(mat, ignoreCase = true) }
+        materiales = if (existente >= 0) {
+            materiales.mapIndexed { i, it -> if (i == existente) it.copy(cantidad = (it.cantidad + cant).coerceAtMost(999)) else it }
+        } else {
+            materiales + Insumo(mat, cant)
+        }
+        nuevoMaterialNombre = ""
+        nuevoMaterialCantidad = "1"
+        return null
+    }
+
+    fun quitarMaterial(indice: Int) {
+        materiales = materiales.filterIndexed { i, _ -> i != indice }
+    }
 
     fun cerrar() {
         abierto = false
@@ -146,6 +170,9 @@ class FormTipo {
         nombre = ""
         letra = ""
         cuenta = true
+        materiales = emptyList()
+        nuevoMaterialNombre = ""
+        nuevoMaterialCantidad = "1"
     }
 }
 
@@ -776,17 +803,28 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         formTipo.letra = t.letra
         formTipo.color = t.color
         formTipo.cuenta = t.cuenta
+        formTipo.materiales = t.materiales
+        formTipo.nuevoMaterialNombre = ""
+        formTipo.nuevoMaterialCantidad = "1"
         aConfirmar = null
+    }
+
+    fun agregarMaterialAlFormTipo() {
+        formTipo.agregarMaterial()?.let { error(it) }
     }
 
     fun guardarTipo() {
         val f = formTipo
+        // Si dejó escrito un material sin tocar el botón «+», lo sumamos antes de guardar.
+        if (f.nuevoMaterialNombre.isNotBlank()) {
+            f.agregarMaterial()?.let { return error(it) }
+        }
         val editando = f.editando
         val listo = modificar { l ->
             if (editando == null) {
-                l.agregarTipo(f.nombre, f.letra, f.color, f.cuenta) to "Tipo agregado: ${f.nombre.trim()}"
+                l.agregarTipo(f.nombre, f.letra, f.color, f.cuenta, f.materiales) to "Tipo agregado: ${f.nombre.trim()}"
             } else {
-                l.cambiarTipo(editando, f.nombre, f.letra, f.color, f.cuenta) to "Tipo guardado"
+                l.cambiarTipo(editando, f.nombre, f.letra, f.color, f.cuenta, f.materiales) to "Tipo guardado"
             }
         }
         if (listo) f.cerrar()

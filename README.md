@@ -49,7 +49,8 @@
    resumen por ambiente y (si lo activás) las fotos de los puntos al final; **Compartir resumen en
    texto** lo manda como texto por WhatsApp o donde quieras.
 8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
-   obra), editás los tipos de punto y hacés copias de seguridad.
+   obra), editás los tipos de punto junto con los **materiales que lleva cada punto** y hacés copias
+   de seguridad.
 
 ### Cómo cuenta
 

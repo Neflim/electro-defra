@@ -1032,4 +1032,43 @@ class ObraTest {
         l = vuelta.reactivarAviso(obra, clave)
         assertEquals(2, l.obra(obra)!!.avisosActivos(l.tipos).size)
     }
+
+    @Test
+    fun materialesPorTipoEdicionYRetrocompatibilidadJson() {
+        var l = Libro()
+        // Los tipos iniciales traen materiales de ejemplo (ej. Toma = 4 insumos).
+        assertEquals(4, l.tipo(toma)!!.materiales.size)
+        assertEquals(2, l.tipo(luz)!!.materiales.size)
+
+        // Editar los materiales de un tipo y agregar uno nuevo con materiales propios.
+        val nuevos = listOf(Insumo("Caja mignon", 1), Insumo("Tapa doble", 2))
+        l = l.cambiarTipo(toma, "Toma", "T", 2, true, nuevos)
+        l = l.agregarTipo("Timbre", "TB", 6, false, listOf(Insumo("Pulsador", 1), Insumo("Campanilla", 1)))
+        val idTimbre = l.ultimoId
+
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        assertEquals(nuevos, vuelta.tipo(toma)!!.materiales)
+        assertEquals(2, vuelta.tipo(idTimbre)!!.materiales.size)
+
+        // Si en v7 alguien deja un tipo sin materiales, se respeta vacío.
+        val sinMat = l.cambiarTipo(toma, "Toma", "T", 2, true, emptyList())
+        assertTrue(libroDesdeJson(sinMat.aJson()).tipo(toma)!!.materiales.isEmpty())
+
+        // Un JSON v6 (sin campo «materiales») carga los ejemplos iniciales en los tipos base.
+        val jsonV6 = """
+            {
+              "version": 6,
+              "ultimoId": 5,
+              "tipos": [
+                {"id": 2, "nombre": "Luz", "letra": "L", "color": 0, "cuenta": true},
+                {"id": 3, "nombre": "Toma", "letra": "T", "color": 2, "cuenta": true}
+              ],
+              "obras": []
+            }
+        """.trimIndent()
+        val viejo = libroDesdeJson(jsonV6)
+        assertEquals(4, viejo.tipo(toma)!!.materiales.size)
+        assertEquals(2, viejo.tipo(luz)!!.materiales.size)
+    }
 }

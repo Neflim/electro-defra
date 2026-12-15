@@ -33,6 +33,14 @@ fun Libro.aJson(): String {
                     .put("letra", t.letra)
                     .put("color", t.color)
                     .put("cuenta", t.cuenta)
+                    .put(
+                        "materiales",
+                        JSONArray(
+                            t.materiales.map { m ->
+                                JSONObject().put("material", m.material).put("cantidad", m.cantidad)
+                            },
+                        ),
+                    )
             },
         ),
     )
@@ -123,7 +131,16 @@ fun libroDesdeJson(texto: String): Libro {
     if (version > VERSION_ACTUAL) throw Aviso("Estos datos son de una versión más nueva de Electro Defra: actualizá la app")
     if (version < 1 || !raiz.has("obras")) throw Aviso("Ese archivo no es una copia de Electro Defra")
     val tipos = raiz.getJSONArray("tipos").lista { t ->
-        TipoPunto(t.getLong("id"), t.getString("nombre"), t.getString("letra"), t.getInt("color"), t.getBoolean("cuenta"))
+        val id = t.getLong("id")
+        // En versiones 1..6 no existía «materiales»: cargamos los ejemplos iniciales para los tipos base.
+        val materiales = if (t.has("materiales") && !t.isNull("materiales")) {
+            t.getJSONArray("materiales").lista { m ->
+                Insumo(m.getString("material"), m.getInt("cantidad"))
+            }
+        } else {
+            materialesInicialesDe(id)
+        }
+        TipoPunto(id, t.getString("nombre"), t.getString("letra"), t.getInt("color"), t.getBoolean("cuenta"), materiales)
     }
     val obras = raiz.getJSONArray("obras").lista { o ->
         Obra(

@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 6
+const val VERSION_DATOS = 7
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -38,7 +38,14 @@ const val SEPARACION_DUPLICADO = 0.5
  * porque con el sol en la pantalla los colores solos se confunden.
  * [cuenta] dice si suma para el límite de bocas del circuito.
  */
-data class TipoPunto(val id: Long, val nombre: String, val letra: String, val color: Int, val cuenta: Boolean)
+data class TipoPunto(
+    val id: Long,
+    val nombre: String,
+    val letra: String,
+    val color: Int,
+    val cuenta: Boolean,
+    val materiales: List<Insumo> = emptyList(),
+)
 
 /** Un rectángulo del plano: un ambiente o un sector de la casa. */
 data class Ambiente(
@@ -694,20 +701,41 @@ data class Libro(
 
     // ---- Tipos de punto ----
 
-    fun agregarTipo(nombre: String, letra: String, color: Int, cuenta: Boolean): Libro {
+    fun agregarTipo(
+        nombre: String,
+        letra: String,
+        color: Int,
+        cuenta: Boolean,
+        materiales: List<Insumo> = emptyList(),
+    ): Libro {
         validarTipo(null, nombre, letra)
+        val limpios = validarInsumos(materiales)
         val id = ultimoId + 1
-        val t = TipoPunto(id, nombre.trim(), letra.trim().uppercase(), color.mod(CANTIDAD_COLORES), cuenta)
+        val t = TipoPunto(id, nombre.trim(), letra.trim().uppercase(), color.mod(CANTIDAD_COLORES), cuenta, limpios)
         return copy(ultimoId = id, tipos = tipos + t)
     }
 
-    fun cambiarTipo(id: Long, nombre: String, letra: String, color: Int, cuenta: Boolean): Libro {
+    fun cambiarTipo(
+        id: Long,
+        nombre: String,
+        letra: String,
+        color: Int,
+        cuenta: Boolean,
+        materiales: List<Insumo>? = null,
+    ): Libro {
         if (tipo(id) == null) throw Aviso("Ese tipo ya no existe")
         validarTipo(id, nombre, letra)
+        val limpios = materiales?.let { validarInsumos(it) }
         return copy(
             tipos = tipos.map {
                 if (it.id == id) {
-                    it.copy(nombre = nombre.trim(), letra = letra.trim().uppercase(), color = color.mod(CANTIDAD_COLORES), cuenta = cuenta)
+                    it.copy(
+                        nombre = nombre.trim(),
+                        letra = letra.trim().uppercase(),
+                        color = color.mod(CANTIDAD_COLORES),
+                        cuenta = cuenta,
+                        materiales = limpios ?: it.materiales,
+                    )
                 } else {
                     it
                 }
@@ -761,11 +789,11 @@ data class Historial(
 
 /** Con los que arranca la app. Se pueden cambiar en «Ajustes». */
 val TIPOS_INICIALES = listOf(
-    TipoPunto(1, "Térmica", "TM", 1, cuenta = false),
-    TipoPunto(2, "Luz", "L", 0, cuenta = true),
-    TipoPunto(3, "Toma", "T", 2, cuenta = true),
-    TipoPunto(4, "Llave", "LL", 3, cuenta = false),
-    TipoPunto(5, "Toma especial", "TE", 4, cuenta = true),
+    TipoPunto(1, "Térmica", "TM", 1, cuenta = false, materiales = materialesInicialesDe(1)),
+    TipoPunto(2, "Luz", "L", 0, cuenta = true, materiales = materialesInicialesDe(2)),
+    TipoPunto(3, "Toma", "T", 2, cuenta = true, materiales = materialesInicialesDe(3)),
+    TipoPunto(4, "Llave", "LL", 3, cuenta = false, materiales = materialesInicialesDe(4)),
+    TipoPunto(5, "Toma especial", "TE", 4, cuenta = true, materiales = materialesInicialesDe(5)),
 )
 
 private fun validarLado(valor: Double, cual: String) {
