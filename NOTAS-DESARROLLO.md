@@ -91,6 +91,24 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Duplicar subambientes:** el electricista confirmó mantener el comportamiento actual (conservar el circuito heredado del sector y sus datos), sin cambios de código necesarios.
 - **Pruebas y docs:** pruebas unitarias de cada regla pura de avisos, disyuntores, reorden, tipo de circuito y JSON v4/v5/v6 en `ObraTest.kt`; `README.md` actualizado.
 
+### Tanda 5: materiales y presupuesto (v0.3.1 → v1.0.0)
+- **Materiales por tipo de punto (`764e6bf`):**
+  - `nucleo/Materiales.kt`, `nucleo/Modelo.kt`, `nucleo/Json.kt`: `VERSION_DATOS = 7`, `Insumo(material, cantidad)`, `MATERIALES_INICIALES` con insumos típicos de instalación residencial argentina (todos editables) y `TipoPunto.materiales`. Retrocompatible con JSON v1..v6 (carga ejemplos iniciales en tipos base).
+  - `ElectroViewModel.kt`, `ui/Ajustes.kt`: edición de lista de materiales por cada tipo de punto dentro de **Ajustes → Tipos de punto**.
+- **Lista automática de materiales de la obra (`4eea657`, publicado en `0.3.1`):**
+  - `nucleo/Materiales.kt`, `nucleo/Modelo.kt`, `nucleo/Json.kt`: `Obra.materialesDeObra(tipos)` (suma insumos de todos los puntos agrupados por nombre normalizado sin tildes/mayúsculas, 1 térmica bipolar por circuito y los disyuntores del tablero), `Circuito.largoMetros` opcional para calcular caño corrugado (`ceil(largo)`) y cable unipolar (`ceil(largo × 3)` según sección por tipo de circuito: 1,5 mm² luces, 2,5 mm² tomas, 4 mm² especial), y `Obra.textoMateriales(tipos)`.
+  - `ui/Circuitos.kt`, `ui/Resumen.kt`: campo opcional de largo aproximado en el formulario del circuito y tarjeta **Lista de materiales** con botón **Compartir** en Resumen.
+- **Precios editables y cálculo de presupuesto (`d1c9fa8`):**
+  - `nucleo/Presupuesto.kt`, `nucleo/Modelo.kt`, `nucleo/Json.kt`: `VERSION_DATOS = 8`, `Precios(diaTrabajo, materiales)` en `Libro` y `DatosPresupuesto(diasTrabajo, ajustePorcentaje, validoHasta)` en `Obra`. `Obra.calcularPresupuesto(tipos, precios)` calcula materiales, mano de obra por día (admite medios días), `%` de ajuste (positivo o negativo) y total general siempre en **pesos enteros (`Long`) sin centavos** usando `roundToLong()`, más formato argentino (`pesos(Long)` → `$ 136.427`) y `Libro.catalogoMateriales()`. Retrocompatible con JSON v1..v7.
+  - `ElectroViewModel.kt`, `ui/Ajustes.kt`, `ui/Resumen.kt`: tarjeta **Precios** en Ajustes (valor por día + lista desplegable inline para cargar precio unitario de cada material del catálogo) y tarjeta **Presupuesto** en Resumen (días, `%` de ajuste, fecha de validez con atajos `+15 d` / `+30 d`, totales tabulares y aviso si falta algún precio).
+- **PDF de presupuesto aparte y texto compartible (`503b90d`):**
+  - `nucleo/Texto.kt`: `nombreArchivoPresupuestoPdf(obra)` (`presupuesto-<nombre>.pdf`).
+  - `ui/PdfPresupuesto.kt`, `ui/PdfPlano.kt`, `ui/Resumen.kt`: generador A4 nativo (`PdfDocument`) independiente del plano con datos del cliente, tabla de materiales paginada con repetición de cabecera, mano de obra, desglose de ajuste, recuadro destacado de total y notas de validez/precios faltantes; botones **PDF de presupuesto** y **Compartir presupuesto en texto** (listo para WhatsApp) guardando automáticamente cambios pendientes antes de exportar.
+- **Ofrecer PDF al pasar obra a «Presupuestada» (`9613356`):**
+  - `nucleo/Presupuesto.kt`: función pura `debeOfrecerPdfPresupuesto(estadoAnterior, estadoNuevo)`.
+  - `ElectroViewModel.kt`, `ui/Obras.kt`: al cambiar una obra existente a `EstadoObra.Presupuestada`, aparece arriba en **Obras** una tarjeta destacada con el total estimado y botones **Generar PDF**, **Revisar presupuesto** (salta directo a la pestaña Resumen) y **Ahora no**.
+- **Pruebas y docs:** pruebas en `ObraTest.kt` para materiales por tipo, lista de materiales con tablero/cable/caño, redondeos de presupuesto en pesos enteros, JSON v6/v7/v8, texto/nombre de archivo de presupuesto y regla `debeOfrecerPdfPresupuesto`; `README.md` actualizado.
+
 ---
 
 ## 2. Decisiones tomadas y por qué
@@ -107,17 +125,21 @@ Registro técnico de la primera tanda de mejoras (diciembre 2026) para que cualq
 - **Copia `.zip` detectada por contenido y con respaldo previo completo:** `Almacen.restaurar(InputStream)` lee los primeros bytes (`PK`) en vez de confiar en extensión o MIME (que Drive/WhatsApp pueden cambiar), extrae en carpeta temporal validando `datos.json` antes de tocar los archivos reales y guarda un `antes-de-restaurar-*.zip` completo antes de pisar.
 - **Tablero como cuarta pestaña y disyuntores manuales:** se implementó como pestaña separada (**Tablero**) siguiendo el orden de `Obra.circuitos` (sin campo duplicado de índice) y moviendo térmicas entre disyuntores al editarlas; queda anotado como alternativa a evaluar a futuro una versión integrada arriba/abajo dentro de Circuitos.
 - **Claves estables en avisos y sin falsos positivos:** cada `AvisoObra` usa una clave determinista (`regla:circuito:ambiente:tipo`) para poder ignorarlo y persistirlo por obra. `avisosTableroDisyuntor` solo advierte sobre circuitos sin disyuntor cuando la obra ya tiene al menos un disyuntor cargado, para no molestar en obras que no usan esa función. `avisosTomaEnCircuitoDeLuces` excluye tomas especiales (las cubre `avisosTomaEspecialEnCircuitoComun`) para no duplicar avisos sobre el mismo punto.
+- **Dinero siempre en `Long` (pesos enteros) y materiales normalizados:** todos los precios, subtotales, ajustes y totales se representan en `Long` (pesos argentinos sin centavos) y los cálculos fraccionarios (`días × valorDía` y `subtotal × % / 100.0`) se redondean con `roundToLong()`, evitando centavos raros de punto flotante. Los nombres de materiales se unifican por `claveMaterial` (minúsculas y sin tildes) para sumar correctamente insumos repetidos entre distintos tipos de punto.
+- **Presupuesto separado del plano y sin forzar precios iniciales:** como los precios en Argentina cambian seguido y el electricista todavía no pasó lista propia, el catálogo de materiales trae ejemplos razonables de insumos por punto (editables) pero los precios arrancan en `$ 0` con aviso visible de qué falta cargar. El PDF de presupuesto es un archivo separado (`presupuesto-*.pdf`) listo para mandar directo al cliente por WhatsApp sin mezclar detalles internos del relevamiento.
+- **Ofrecimiento del PDF solo en transición real a «Presupuestada»:** `debeOfrecerPdfPresupuesto` solo dispara la tarjeta cuando una obra existente cambia desde otro estado a `Presupuestada` (no al crear una obra vacía nueva ni al editar el teléfono de una obra que ya estaba presupuestada).
 
 ---
 
 ## 3. Pendiente, a confirmar y problemas encontrados
 
 ### A confirmar / revisar con el electricista
-- **Pruebas visuales en celular real:** validar en campo el PDF con fotos y tablero, el reordenamiento por arrastre en Tablero y el tacto de los controles en ambos temas (claro/oscuro). *(Confirmado por el electricista: duplicar un subambiente conserva el circuito heredado del sector tal como quedó implementado.)*
+- **Lista inicial de materiales por tipo de punto:** se cargaron ejemplos típicos de obra residencial argentina (`MATERIALES_INICIALES`), todos editables desde Ajustes; ajustar los nombres/cantidades por defecto cuando el electricista pase la lista definitiva de su padre.
+- **Pruebas visuales en celular real (v1.0.0):** validar en campo el PDF del plano (con fotos y tablero), el PDF de presupuesto por WhatsApp, el reordenamiento por arrastre en Tablero y el tacto de los controles en ambos temas (claro/oscuro). *(Confirmado por el electricista: duplicar un subambiente conserva el circuito heredado del sector tal como quedó implementado.)*
 
-### Pendiente para etapas futuras (no tocado en esta tanda)
-- Materiales automáticos y presupuesto (espera definición del electricista).
+### Mejoras menores / ideas post 1.0
 - Evaluar a futuro una variante visual del **Tablero** integrado arriba/abajo dentro de la pestaña **Circuitos** para compararla con la cuarta pestaña actual.
+- Ajustes menores y fixes según feedback de uso real en obra.
 
 ### Problemas de entorno encontrados en la PC de desarrollo
 1. **`compileSdk 37.1` no estaba instalado en el SDK local:** el SDK estaba en `C:\Program Files (x86)\Android\android-sdk` con `android-36` y `android-37.0`, y Gradle no podía autoinstalar `platforms;android-37.1` sin elevación. Se instaló con `sdkmanager` elevado (script en Descargas) y se configuró `ANDROID_HOME` a nivel de sistema (más `local.properties`, ignorado por git).
