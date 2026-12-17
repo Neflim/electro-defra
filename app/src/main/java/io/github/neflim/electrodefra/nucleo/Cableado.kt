@@ -1,10 +1,17 @@
 package io.github.neflim.electrodefra.nucleo
 
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-// Cableado con colores reales de obra, puertas en paredes y cálculo de cotas/distancias por punto.
+// Cableado con colores reales de obra, quiebres por pared, puertas y cálculo de cotas/distancias por punto.
+
+/** Máximo de quiebres/codos intermedios admitidos en un mismo tramo de cable. */
+const val MAX_QUIEBRES_TRAMO = 12
+
+/** Coordenada 2D en metros para vértices intermedios de un recorrido de cable. */
+data class Vertice(val x: Double, val y: Double)
 
 /** Colores estándar de cables eléctricos en obra (incluye verde/amarillo rayado para tierra). */
 enum class ColorCable(
@@ -38,9 +45,11 @@ data class TramoCable(
     val hastaPuntoId: Long,
     /** Colores de conductores que pasan por este tramo (al menos 1). */
     val colores: List<ColorCable> = ColorCable.POR_DEFECTO,
-    /** Distancia real escrita a mano en metros (ej. si sube por techo); `null` usa la distancia en planta. */
+    /** Distancia real escrita a mano en metros (ej. si sube por techo); `null` usa la distancia del recorrido en planta. */
     val distanciaManual: Double? = null,
     val nota: String = "",
+    /** Quiebres/codos intermedios en metros para seguir paredes y esquinas; vacío = tramo recto. */
+    val quiebres: List<Vertice> = emptyList(),
 )
 
 /** En cuál de las 4 paredes de un ambiente está ubicada una puerta. */
@@ -108,14 +117,97 @@ data class CotasPunto(
     val conexiones: List<ConexionPunto>,
 )
 
-/** Distancia en planta entre los dos puntos de un tramo, o `null` si falta alguno. */
-fun Obra.distanciaPlantaDeTramo(tramo: TramoCable): Double? {
+/** Polilínea completa en metros `[desde, ...quiebres, hasta]`, o `null` si falta algún extremo. */
+fun Obra.recorridoDeTramo(tramo: TramoCable): List<Vertice>? {
     val a = punto(tramo.desdePuntoId) ?: return null
     val b = punto(tramo.hastaPuntoId) ?: return null
-    return hypot(b.x - a.x, b.y - a.y)
+    return recorridoEntre(a, b, tramo.quiebres)
 }
 
-/** Distancia vigente de un tramo (manual si está cargada; si no, la de planta). */
+internal fun recorridoEntre(a: Punto, b: Punto, quiebres: List<Vertice>): List<Vertice> {
+    val lista = ArrayList<Vertice>(quiebres.size + 2)
+    lista.add(Vertice(a.x, a.y))
+    lista.addAll(quiebres)
+    lista.add(Vertice(b.x, b.y))
+    return lista
+}
+
+/** Largo total en metros de una polilínea de vértices. */
+fun longitudPolilinea(vertices: List<Vertice>): Double {
+    var total = 0.0
+    for (i in 0 until vertices.size - 1) {
+        val u = vertices[i]
+        val v = vertices[i + 1]
+        total += hypot(v.x - u.x, v.y - u.y)
+    }
+    return total
+}
+
+/** Punto situado exactamente a la mitad del recorrido de una polilínea (para ubicar la etiqueta de distancia). */
+fun puntoMedioPolilinea(vertices: List<Vertice>): Vertice {
+    if (vertices.isEmpty()) return Vertice(0.0, 0.0)
+    if (vertices.size == 1) return vertices[0]
+    val mitad = longitudPolilinea(vertices) / 2.0
+    if (mitad <= 1e-9) return vertices[0]
+    var acumulado = 0.0
+    for (i in 0 until vertices.size - 1) {
+        val u = vertices[i]
+        val v = vertices[i + 1]
+        val seg = hypot(v.x - u.x, v.y - u.y)
+        if (acumulado + seg >= mitad && seg > 1e-9) {
+            val f = ((mitad - acumulado) / seg).coerceIn(0.0, 1.0)
+            return Vertice(u.x + (v.x - u.x) * f, u.y + (v.y - u.y) * f)
+        }
+        acumulado += seg
+    }
+    return vertices.last()
+}
+
+/**
+ * Calcula un único quiebre en L a 90° entre los extremos de [tramo].
+ * Si ya están alineados horizontal o verticalmente, devuelve lista vacía (tramo recto).
+ */
+fun Obra.quiebresEnL(tramo: TramoCable, horizontalPrimero: Boolean): List<Vertice> {
+    val a = punto(tramo.desdePuntoId) ?: return emptyList()
+    val b = punto(tramo.hastaPuntoId) ?: return emptyList()
+    if (abs(a.x - b.x) < 0.05 || abs(a.y - b.y) < 0.05) return emptyList()
+    return if (horizontalPrimero) {
+        listOf(Vertice(b.x, a.y))
+    } else {
+        listOf(Vertice(a.x, b.y))
+    }
+}
+
+/** Agrega un nuevo quiebre en el punto medio del segmento más largo del tramo. */
+fun Obra.agregarQuiebreEnMedio(tramo: TramoCable): List<Vertice> {
+    val recorrido = recorridoDeTramo(tramo) ?: return tramo.quiebres
+    if (tramo.quiebres.size >= MAX_QUIEBRES_TRAMO) {
+        throw Aviso("Un tramo admite hasta $MAX_QUIEBRES_TRAMO quiebres")
+    }
+    var mejorIdx = 0
+    var mejorLargo = -1.0
+    for (i in 0 until recorrido.size - 1) {
+        val u = recorrido[i]
+        val v = recorrido[i + 1]
+        val d = hypot(v.x - u.x, v.y - u.y)
+        if (d > mejorLargo) {
+            mejorLargo = d
+            mejorIdx = i
+        }
+    }
+    val u = recorrido[mejorIdx]
+    val v = recorrido[mejorIdx + 1]
+    val medio = Vertice((u.x + v.x) / 2.0, (u.y + v.y) / 2.0)
+    val resultado = tramo.quiebres.toMutableList()
+    resultado.add(mejorIdx, medio)
+    return resultado
+}
+
+/** Distancia en planta siguiendo todo el recorrido del tramo (incluyendo quiebres), o `null` si falta algún extremo. */
+fun Obra.distanciaPlantaDeTramo(tramo: TramoCable): Double? =
+    recorridoDeTramo(tramo)?.let(::longitudPolilinea)
+
+/** Distancia vigente de un tramo (manual si está cargada; si no, la del recorrido en planta). */
 fun Obra.distanciaDeTramo(tramo: TramoCable): Double? =
     tramo.distanciaManual ?: distanciaPlantaDeTramo(tramo)
 
@@ -235,7 +327,9 @@ private fun calcularCotasDePunto(
             else -> return@mapNotNull null
         }
         val otro = puntosPorId[otroId] ?: return@mapNotNull null
-        val dist = t.distanciaManual ?: hypot(otro.x - p.x, otro.y - p.y)
+        val desdeP = puntosPorId[t.desdePuntoId] ?: p
+        val hastaP = puntosPorId[t.hastaPuntoId] ?: otro
+        val dist = t.distanciaManual ?: longitudPolilinea(recorridoEntre(desdeP, hastaP, t.quiebres))
         ConexionPunto(t, otro, dist, esManual = t.distanciaManual != null)
     }
 

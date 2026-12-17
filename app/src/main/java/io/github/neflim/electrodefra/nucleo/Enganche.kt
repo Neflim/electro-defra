@@ -91,6 +91,57 @@ private fun engancharEjeMover(
     return if (mejorGuia != null) mejorInicio to mejorGuia else redondear(inicio) to null
 }
 
+/** Posición resultante al enganchar un quiebre de cable a paredes o alineación a 90° con sus vecinos. */
+data class ResultadoEnganchePunto(
+    val x: Double,
+    val y: Double,
+    val guiaX: Double? = null,
+    val guiaY: Double? = null,
+)
+
+/**
+ * Engancha un vértice/quiebre de cable a las paredes de cualquier ambiente o a las coordenadas
+ * X/Y de sus vértices [vecinos] (para mantener tramos rectos a 90°). Si no engancha, redondea a 5 cm.
+ */
+fun Obra.engancharQuiebre(
+    x: Double,
+    y: Double,
+    vecinos: List<Vertice>,
+    tolerancia: Double,
+): ResultadoEnganchePunto {
+    val candidatosX = ArrayList<Double>(ambientes.size * 2 + vecinos.size)
+    val candidatosY = ArrayList<Double>(ambientes.size * 2 + vecinos.size)
+    for (a in ambientes) {
+        candidatosX.add(a.x)
+        candidatosX.add(a.x + a.ancho)
+        candidatosY.add(a.y)
+        candidatosY.add(a.y + a.alto)
+    }
+    for (v in vecinos) {
+        candidatosX.add(v.x)
+        candidatosY.add(v.y)
+    }
+    val (nx, guiaX) = engancharCoordenada(x, candidatosX, tolerancia)
+    val (ny, guiaY) = engancharCoordenada(y, candidatosY, tolerancia)
+    return ResultadoEnganchePunto(nx, ny, guiaX, guiaY)
+}
+
+private fun engancharCoordenada(valor: Double, candidatos: List<Double>, tolerancia: Double): Pair<Double, Double?> {
+    if (tolerancia > 0.0) {
+        var mejorDist = Double.MAX_VALUE
+        var mejor: Double? = null
+        for (c in candidatos) {
+            val d = abs(valor - c)
+            if (d <= tolerancia && d < mejorDist) {
+                mejorDist = d
+                mejor = c
+            }
+        }
+        if (mejor != null) return mejor to mejor
+    }
+    return redondear(valor, 0.05) to null
+}
+
 private fun engancharEjeRedimensionar(
     inicio: Double,
     fin: Double,

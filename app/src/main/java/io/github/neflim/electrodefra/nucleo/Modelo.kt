@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 class Aviso(mensaje: String) : Exception(mensaje)
 
 /** Versión actual del formato de datos en disco (nucleo/Json.kt). */
-const val VERSION_DATOS = 9
+const val VERSION_DATOS = 10
 
 /** Cuántos colores tiene la paleta (ui/Tema.kt). Los datos guardan solo el número. */
 const val CANTIDAD_COLORES = 8
@@ -632,6 +632,17 @@ data class Libro(
         } else {
             o.puertas
         }
+        val tramosMovidos = if (mueve && puntosAdentro.isNotEmpty() && o.tramos.isNotEmpty()) {
+            o.tramos.map { t ->
+                if (t.quiebres.isNotEmpty() && t.desdePuntoId in puntosAdentro && t.hastaPuntoId in puntosAdentro) {
+                    t.copy(quiebres = t.quiebres.map { v -> Vertice(v.x + dx, v.y + dy) })
+                } else {
+                    t
+                }
+            }
+        } else {
+            o.tramos
+        }
         o.copy(
             ambientes = o.ambientes.map {
                 when {
@@ -642,6 +653,7 @@ data class Libro(
             },
             puntos = o.puntos.map { if (it.id in puntosAdentro) it.copy(x = it.x + dx, y = it.y + dy) else it },
             puertas = puertasAjustadas,
+            tramos = tramosMovidos,
         )
     }
 
@@ -689,7 +701,12 @@ data class Libro(
             val d = mapaPuntos[t.desdePuntoId] ?: return@mapNotNull null
             val h = mapaPuntos[t.hastaPuntoId] ?: return@mapNotNull null
             siguienteId++
-            t.copy(id = siguienteId, desdePuntoId = d, hastaPuntoId = h)
+            t.copy(
+                id = siguienteId,
+                desdePuntoId = d,
+                hastaPuntoId = h,
+                quiebres = t.quiebres.map { v -> Vertice(v.x + dx, v.y) },
+            )
         }
         return conObra(obraId) { actual ->
             actual.copy(
@@ -770,6 +787,19 @@ data class Libro(
                     if (t.id == tramoId) t.copy(colores = coloresLimpios, distanciaManual = distanciaManual, nota = nota.trim()) else t
                 },
             )
+        }
+    }
+
+    fun cambiarQuiebresTramo(obraId: Long, tramoId: Long, quiebres: List<Vertice>): Libro {
+        if (quiebres.size > MAX_QUIEBRES_TRAMO) {
+            throw Aviso("Un tramo admite hasta $MAX_QUIEBRES_TRAMO quiebres")
+        }
+        if (quiebres.any { !it.x.isFinite() || !it.y.isFinite() }) {
+            throw Aviso("Coordenadas inválidas en el recorrido del cable")
+        }
+        return conObra(obraId) { o ->
+            if (o.tramo(tramoId) == null) throw Aviso("Ese cable ya no existe")
+            o.copy(tramos = o.tramos.map { t -> if (t.id == tramoId) t.copy(quiebres = quiebres) else t })
         }
     }
 

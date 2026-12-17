@@ -37,7 +37,10 @@
    desde el piso** (con atajos rápidos `0,3 m`, `1,1 m`, `2,1 m`, calculando sola la distancia al
    techo), dejarle una nota y sacarle o adjuntar fotos. Con la herramienta **Cable** unís dos cajas
    y elegís los **colores reales de conductores** (negro, verde/amarillo tierra, azul, rojo, blanco,
-   violeta, amarillo y marrón), con la distancia entre cajas calculada del plano o editable a mano.
+   violeta, amarillo y marrón). Al tocar un cable podés doblarlo para seguir las paredes (atajos
+   **Recto**, **En L 1**, **En L 2**, **+ Quiebre**, o arrastrando los puntos azules y el `+` del
+   tramo con enganche magnético a paredes y ángulos de 90°); la distancia se recalcula sola a lo
+   largo del recorrido o podés cargarla a mano.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
    que sugiere límite de bocas y amperaje de la térmica (todo editable), y asignarlo a un disyuntor.

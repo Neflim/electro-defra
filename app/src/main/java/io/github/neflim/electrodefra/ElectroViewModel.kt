@@ -22,6 +22,8 @@ import io.github.neflim.electrodefra.nucleo.LadoPared
 import io.github.neflim.electrodefra.nucleo.Libro
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.TipoCircuito
+import io.github.neflim.electrodefra.nucleo.Vertice
+import io.github.neflim.electrodefra.nucleo.agregarQuiebreEnMedio
 import io.github.neflim.electrodefra.nucleo.debeOfrecerPdfPresupuesto
 import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
 import io.github.neflim.electrodefra.nucleo.leerAjustePorcentaje
@@ -36,6 +38,7 @@ import io.github.neflim.electrodefra.nucleo.leerMetros
 import io.github.neflim.electrodefra.nucleo.leerPesos
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.nucleo.quiebresEnL
 import io.github.neflim.electrodefra.nucleo.tramoEntre
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
@@ -602,6 +605,38 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
             val dist = leerDistanciaTramoOpcional(distanciaTexto)
             l.cambiarTramo(id, tramoId, t.colores, dist, nota) to "Cable guardado"
         }
+    }
+
+    fun actualizarQuiebresTramo(tramoId: Long, quiebres: List<Vertice>, mensajeExito: String? = null) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l -> l.cambiarQuiebresTramo(id, tramoId, quiebres) to mensajeExito }
+    }
+
+    fun tramoRecto(tramoId: Long) {
+        actualizarQuiebresTramo(tramoId, emptyList(), "Cable recto")
+    }
+
+    fun tramoEnL(tramoId: Long, horizontalPrimero: Boolean) {
+        val o = obra ?: return
+        val t = o.tramo(tramoId) ?: return
+        val quiebres = o.quiebresEnL(t, horizontalPrimero)
+        val texto = if (quiebres.isEmpty()) "Los dos puntos ya están alineados" else "Cable acomodado en L"
+        actualizarQuiebresTramo(tramoId, quiebres, texto)
+    }
+
+    fun agregarQuiebreTramo(tramoId: Long) {
+        val id = obraId ?: return
+        modificar(registrarHistorial = true) { l ->
+            val o = l.obra(id) ?: throw Aviso("Esa obra ya no existe")
+            val t = o.tramo(tramoId) ?: throw Aviso("Ese cable ya no existe")
+            l.cambiarQuiebresTramo(id, tramoId, o.agregarQuiebreEnMedio(t)) to "Quiebre agregado: arrastralo a la pared"
+        }
+    }
+
+    fun quitarUltimoQuiebreTramo(tramoId: Long) {
+        val t = obra?.tramo(tramoId) ?: return
+        if (t.quiebres.isEmpty()) return
+        actualizarQuiebresTramo(tramoId, t.quiebres.dropLast(1), "Quiebre quitado")
     }
 
     fun agregarPuerta(ambienteId: Long, lado: LadoPared, posicionTexto: String, anchoTexto: String): Boolean {

@@ -164,6 +164,14 @@ private fun Obra.aJson(): JSONObject = JSONObject()
                     .put("colores", JSONArray(t.colores.map { it.codigo }))
                     .put("distancia", t.distanciaManual?.let { cm(it) } ?: JSONObject.NULL)
                     .put("nota", t.nota)
+                    .put(
+                        "quiebres",
+                        JSONArray(
+                            t.quiebres.map { v ->
+                                JSONObject().put("x", cm(v.x)).put("y", cm(v.y))
+                            },
+                        ),
+                    )
             },
         ),
     )
@@ -297,6 +305,17 @@ fun libroDesdeJson(texto: String): Libro {
                             ColorCable.desdeCodigo(colsJson.optString(j, ""))
                         }.distinct().ifEmpty { ColorCable.POR_DEFECTO }
                     }
+                    val quiebresJson = t.optJSONArray("quiebres")
+                    val quiebres = if (quiebresJson == null) {
+                        emptyList()
+                    } else {
+                        (0 until quiebresJson.length()).mapNotNull { j ->
+                            val q = quiebresJson.optJSONObject(j) ?: return@mapNotNull null
+                            val qx = q.optDouble("x", Double.NaN)
+                            val qy = q.optDouble("y", Double.NaN)
+                            if (qx.isFinite() && qy.isFinite()) Vertice(qx, qy) else null
+                        }.take(MAX_QUIEBRES_TRAMO)
+                    }
                     TramoCable(
                         id = t.getLong("id"),
                         desdePuntoId = desde,
@@ -304,6 +323,7 @@ fun libroDesdeJson(texto: String): Libro {
                         colores = cols,
                         distanciaManual = t.doubleONull("distancia")?.takeIf { it.isFinite() && it > 0.0 },
                         nota = t.optString("nota", ""),
+                        quiebres = quiebres,
                     )
                 }
             }.orEmpty(),

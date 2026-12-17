@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color as AColor
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path as APath
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -23,6 +24,7 @@ import io.github.neflim.electrodefra.nucleo.LadoPared
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.ResumenAmbiente
 import io.github.neflim.electrodefra.nucleo.TipoPunto
+import io.github.neflim.electrodefra.nucleo.Vertice
 import io.github.neflim.electrodefra.nucleo.avisosActivos
 import io.github.neflim.electrodefra.nucleo.cotasDeTodosLosPuntos
 import io.github.neflim.electrodefra.nucleo.detalle
@@ -32,6 +34,7 @@ import io.github.neflim.electrodefra.nucleo.fotosParaPdf
 import io.github.neflim.electrodefra.nucleo.metros
 import io.github.neflim.electrodefra.nucleo.nombreArchivoPdf
 import io.github.neflim.electrodefra.nucleo.plural
+import io.github.neflim.electrodefra.nucleo.puntoMedioPolilinea
 import io.github.neflim.electrodefra.nucleo.segmentoEn
 import java.io.File
 import java.io.FileOutputStream
@@ -341,62 +344,73 @@ private class EscritorPdf(
             }
         }
 
-        // Cableado con colores reales y etiquetas de distancia entre cajas (debajo de los puntos).
+        // Cableado con colores reales, recorridos doblados y etiquetas de distancia entre cajas (debajo de los puntos).
         if (incluirCableadoYCotas && obra.tramos.isNotEmpty()) {
             val puntosPorId = obra.puntos.associateBy { it.id }
             val pCable = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
             }
             val pTierraRayas = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.BUTT
+                strokeJoin = Paint.Join.ROUND
                 pathEffect = DashPathEffect(floatArrayOf(4.2f, 4.2f), 0f)
             }
             val pDistTexto = paintTextoPdf(6.6f, COLOR_TEXTO, negrita = true).apply { textAlign = Paint.Align.CENTER }
             val fmDist = pDistTexto.fontMetrics
+            val rutaPdf = APath()
             for (tramo in obra.tramos) {
                 val p1 = puntosPorId[tramo.desdePuntoId] ?: continue
                 val p2 = puntosPorId[tramo.hastaPuntoId] ?: continue
-                val x1 = encuadre.x(p1.x)
-                val y1 = encuadre.y(p1.y)
-                val x2 = encuadre.x(p2.x)
-                val y2 = encuadre.y(p2.y)
-                val dx = x2 - x1
-                val dy = y2 - y1
-                val largo = hypot(dx, dy)
+                val verticesMetros = ArrayList<Vertice>(tramo.quiebres.size + 2).apply {
+                    add(Vertice(p1.x, p1.y))
+                    addAll(tramo.quiebres)
+                    add(Vertice(p2.x, p2.y))
+                }
+                val nVert = verticesMetros.size
+                val sx = FloatArray(nVert)
+                val sy = FloatArray(nVert)
+                var largo = 0f
+                for (i in 0 until nVert) {
+                    sx[i] = encuadre.x(verticesMetros[i].x)
+                    sy[i] = encuadre.y(verticesMetros[i].y)
+                    if (i > 0) largo += hypot(sx[i] - sx[i - 1], sy[i] - sy[i - 1])
+                }
                 if (largo < 1f) continue
-                val nx = -dy / largo
-                val ny = dx / largo
                 val k = tramo.colores.size
                 val sep = if (k > 5) 1.7f else 2.2f
                 val grosor = if (k > 5) 1.3f else 1.7f
                 tramo.colores.forEachIndexed { idx, colCable ->
                     val desp = (idx - (k - 1) / 2f) * sep
-                    val ax = x1 + nx * desp
-                    val ay = y1 + ny * desp
-                    val bx = x2 + nx * desp
-                    val by = y2 + ny * desp
+                    val (ox, oy) = desplazarPolilineaPantalla(sx, sy, desp)
+                    rutaPdf.reset()
+                    if (ox.isNotEmpty()) {
+                        rutaPdf.moveTo(ox[0], oy[0])
+                        for (j in 1 until ox.size) rutaPdf.lineTo(ox[j], oy[j])
+                    }
                     if (colCable == ColorCable.Blanco) {
                         pCable.color = 0xFF475569.toInt()
                         pCable.strokeWidth = grosor + 1.1f
-                        c.drawLine(ax, ay, bx, by, pCable)
+                        c.drawPath(rutaPdf, pCable)
                     }
                     pCable.color = colCable.argb.toInt()
                     pCable.strokeWidth = grosor
-                    c.drawLine(ax, ay, bx, by, pCable)
+                    c.drawPath(rutaPdf, pCable)
                     val sec = colCable.argbSecundario
                     if (sec != null) {
                         pTierraRayas.color = sec.toInt()
                         pTierraRayas.strokeWidth = grosor
-                        c.drawLine(ax, ay, bx, by, pTierraRayas)
+                        c.drawPath(rutaPdf, pTierraRayas)
                     }
                 }
                 if (largo >= 22f) {
                     val dist = obra.distanciaDeTramo(tramo) ?: continue
                     val textoDist = if (tramo.distanciaManual != null) "${metros(dist)}*" else metros(dist)
-                    val mx = (x1 + x2) / 2f
-                    val my = (y1 + y2) / 2f
+                    val medioM = puntoMedioPolilinea(verticesMetros)
+                    val mx = encuadre.x(medioM.x)
+                    val my = encuadre.y(medioM.y)
                     val tw = pDistTexto.measureText(textoDist)
                     val padH = 3.2f
                     val padV = 2.2f

@@ -1392,4 +1392,68 @@ class ObraTest {
         assertEquals(listOf(20L), limpia.puertas.map { it.id })
         assertTrue(limpia.tramos.isEmpty())
     }
+
+    @Test
+    fun quiebresDeCableadoEnLEngancheDistanciaYPersistenciaJson() {
+        var (l, obra, _) = conObra()
+        // Habitación de 4 × 3 m en (0..4, 0..3).
+        l = l.agregarAmbiente(obra, 2.0, 1.5, ancho = 4.0, alto = 3.0)
+        val living = l.ultimoId
+        l = l.agregarPunto(obra, toma, 0.0, 0.0)
+        val p1 = l.ultimoId
+        l = l.agregarPunto(obra, toma, 4.0, 3.0)
+        val p2 = l.ultimoId
+        l = l.agregarTramo(obra, p1, p2, listOf(ColorCable.Azul, ColorCable.Marron, ColorCable.Tierra))
+        val tramoId = l.ultimoId
+
+        // Recto en diagonal mide 5 m.
+        val oRecto = l.obra(obra)!!
+        assertEquals(5.0, oRecto.distanciaDeTramo(oRecto.tramo(tramoId)!!)!!, 0.001)
+
+        // Atajo «En L» bordeando paredes (0,0) -> (4,0) -> (4,3) mide 4 + 3 = 7 m.
+        val enL = oRecto.quiebresEnL(oRecto.tramo(tramoId)!!, horizontalPrimero = true)
+        assertEquals(listOf(Vertice(4.0, 0.0)), enL)
+        l = l.cambiarQuiebresTramo(obra, tramoId, enL)
+        val oEnL = l.obra(obra)!!
+        val tramoEnL = oEnL.tramo(tramoId)!!
+        assertEquals(7.0, oEnL.distanciaDeTramo(tramoEnL)!!, 0.001)
+        // Las cotas del punto también reflejan la distancia real de la polilínea (7 m, no 5 m).
+        assertEquals(7.0, oEnL.cotasDePunto(oEnL.punto(p1)!!).conexiones.single().distanciaMetros, 0.001)
+        // El punto medio real de (0,0) -> (4,0) -> (4,3) está a 3,5 m sobre el primer tramo: (3.5, 0.0).
+        val medio = puntoMedioPolilinea(oEnL.recorridoDeTramo(tramoEnL)!!)
+        assertEquals(3.5, medio.x, 0.001)
+        assertEquals(0.0, medio.y, 0.001)
+
+        // Agregar quiebre inserta en el segmento más largo (0,0 -> 4,0) en (2,0).
+        val conMas = oEnL.agregarQuiebreEnMedio(tramoEnL)
+        assertEquals(listOf(Vertice(2.0, 0.0), Vertice(4.0, 0.0)), conMas)
+
+        // Enganche magnético de quiebre pega a la pared x=4 y a la alineación y=0 del vecino.
+        val eng = oEnL.engancharQuiebre(3.92, 0.06, listOf(Vertice(0.0, 0.0), Vertice(4.0, 3.0)), tolerancia = 0.15)
+        assertEquals(4.0, eng.x, 0.001)
+        assertEquals(0.0, eng.y, 0.001)
+        assertEquals(4.0, eng.guiaX!!, 0.001)
+        assertEquals(0.0, eng.guiaY!!, 0.001)
+
+        // Mover el ambiente desplaza también los quiebres de los tramos internos (+2 m en X, +1 m en Y).
+        val movido = l.moverAmbiente(obra, living, 2.0, 1.0, 4.0, 3.0)
+        assertEquals(listOf(Vertice(6.0, 1.0)), movido.obra(obra)!!.tramo(tramoId)!!.quiebres)
+
+        // Duplicar el ambiente desplaza también los quiebres del tramo copiado.
+        val duplicado = l.duplicarAmbiente(obra, living)
+        assertEquals(2, duplicado.obra(obra)!!.tramos.size)
+        assertEquals(listOf(Vertice(8.5, 0.0)), duplicado.obra(obra)!!.tramos.last().quiebres)
+
+        // Persistencia ida y vuelta en JSON v10 conserva los quiebres.
+        val vuelta = libroDesdeJson(l.aJson())
+        assertEquals(VERSION_DATOS, vuelta.version)
+        assertEquals(listOf(Vertice(4.0, 0.0)), vuelta.obra(obra)!!.tramo(tramoId)!!.quiebres)
+
+        // Retrocompatibilidad con JSON v9 (sin campo «quiebres») carga vacío sin errores.
+        val jsonV9SinQuiebres = l.aJson()
+            .replace("\"version\": $VERSION_DATOS", "\"version\": 9")
+            .replace(Regex(",\\s*\"quiebres\":\\s*\\[[^\\]]*\\]"), "")
+        val desdeV9 = libroDesdeJson(jsonV9SinQuiebres)
+        assertTrue(desdeV9.obra(obra)!!.tramo(tramoId)!!.quiebres.isEmpty())
+    }
 }

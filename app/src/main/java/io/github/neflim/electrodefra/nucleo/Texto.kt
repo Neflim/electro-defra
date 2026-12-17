@@ -31,8 +31,12 @@ fun encuadrarPlano(
     alto: Float,
     margen: Float = 18f,
 ): EncuadrePlano? {
-    val xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
-    val ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+    val xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } +
+        obra.puntos.map { it.x } +
+        obra.tramos.flatMap { it.quiebres }.map { it.x }
+    val ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } +
+        obra.puntos.map { it.y } +
+        obra.tramos.flatMap { it.quiebres }.map { it.y }
     val utilAncho = ancho - 2 * margen
     val utilAlto = alto - 2 * margen
     if (xs.isEmpty() || utilAncho <= 0f || utilAlto <= 0f) return null

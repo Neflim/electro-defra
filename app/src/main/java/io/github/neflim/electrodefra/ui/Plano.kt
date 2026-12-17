@@ -54,8 +54,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,11 +98,13 @@ import io.github.neflim.electrodefra.nucleo.Circuito
 import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.LadoPared
+import io.github.neflim.electrodefra.nucleo.MAX_QUIEBRES_TRAMO
 import io.github.neflim.electrodefra.nucleo.Obra
 import io.github.neflim.electrodefra.nucleo.Puerta
 import io.github.neflim.electrodefra.nucleo.Punto
 import io.github.neflim.electrodefra.nucleo.TipoPunto
 import io.github.neflim.electrodefra.nucleo.TramoCable
+import io.github.neflim.electrodefra.nucleo.Vertice
 import io.github.neflim.electrodefra.nucleo.cotasDePunto
 import io.github.neflim.electrodefra.nucleo.detalle
 import io.github.neflim.electrodefra.nucleo.distanciaDeTramo
@@ -108,8 +112,13 @@ import io.github.neflim.electrodefra.nucleo.distanciaPlantaDeTramo
 import io.github.neflim.electrodefra.nucleo.distanciaPuntoASegmento
 import io.github.neflim.electrodefra.nucleo.engancharAlMover
 import io.github.neflim.electrodefra.nucleo.engancharAlRedimensionar
+import io.github.neflim.electrodefra.nucleo.engancharQuiebre
 import io.github.neflim.electrodefra.nucleo.largoPared
+import io.github.neflim.electrodefra.nucleo.longitudPolilinea
 import io.github.neflim.electrodefra.nucleo.metros
+import io.github.neflim.electrodefra.nucleo.puntoMedioPolilinea
+import io.github.neflim.electrodefra.nucleo.quiebresEnL
+import io.github.neflim.electrodefra.nucleo.recorridoDeTramo
 import io.github.neflim.electrodefra.nucleo.redondear
 import io.github.neflim.electrodefra.nucleo.segmentoEn
 import kotlinx.coroutines.Dispatchers
@@ -152,8 +161,12 @@ class Vista {
         val abajo = 150f * densidad
         val ancho = tamano.width - 2 * margen
         val alto = tamano.height - margen - abajo
-        var xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } + obra.puntos.map { it.x }
-        var ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } + obra.puntos.map { it.y }
+        var xs = obra.ambientes.flatMap { listOf(it.x, it.x + it.ancho) } +
+            obra.puntos.map { it.x } +
+            obra.tramos.flatMap { it.quiebres }.map { it.x }
+        var ys = obra.ambientes.flatMap { listOf(it.y, it.y + it.alto) } +
+            obra.puntos.map { it.y } +
+            obra.tramos.flatMap { it.quiebres }.map { it.y }
         val f = obra.fondo
         if (xs.isEmpty() && f != null && fondoPx != null) {
             xs = listOf(f.x, f.x + fondoPx.width * f.metrosPorPixel)
@@ -244,6 +257,14 @@ private sealed interface Arrastre {
     data class DePunto(val id: Long, val x: Double, val y: Double) : Arrastre
 
     data class DeFondo(val x: Double, val y: Double) : Arrastre
+
+    data class DeQuiebre(
+        val tramoId: Long,
+        val quiebres: List<Vertice>,
+        val indiceActivo: Int,
+        val guiaX: Double? = null,
+        val guiaY: Double? = null,
+    ) : Arrastre
 }
 
 /** Cuál de las 4 esquinas de un ambiente se está arrastrando para cambiar su tamaño. */
@@ -256,6 +277,13 @@ private sealed interface Agarre {
     data class MoverAmbiente(val a: Ambiente, val puntos: Set<Long>, val ambientes: Set<Long>) : Agarre
     data class MoverPunto(val p: Punto) : Agarre
     data class MoverFondo(val fondo: FondoPlano) : Agarre
+    data class MoverQuiebre(
+        val tramo: TramoCable,
+        val indice: Int,
+        val esNuevo: Boolean,
+        val inicioX: Double,
+        val inicioY: Double,
+    ) : Agarre
 }
 
 /** Datos derivados de la obra precalculados fuera del Canvas para no ordenar ni buscar en cada frame. */
@@ -406,7 +434,50 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 val p = o.punto(s.id) ?: return Agarre.Fondo
                 if ((vista.aPantalla(p.x, p.y) - pos).getDistance() < 28 * densidad) return Agarre.MoverPunto(p)
             }
-            is Seleccion.DeTramo, null -> Unit
+            is Seleccion.DeTramo -> {
+                val t = o.tramo(s.id) ?: return Agarre.Fondo
+                val recorrido = o.recorridoDeTramo(t) ?: return Agarre.Fondo
+                // Primero detecta quiebres existentes (tiradores azules).
+                var mejorIdx = -1
+                var mejorDist = 26 * densidad
+                t.quiebres.forEachIndexed { idx, v ->
+                    val d = (vista.aPantalla(v.x, v.y) - pos).getDistance()
+                    if (d < mejorDist) {
+                        mejorDist = d
+                        mejorIdx = idx
+                    }
+                }
+                if (mejorIdx >= 0) {
+                    val v = t.quiebres[mejorIdx]
+                    return Agarre.MoverQuiebre(t, mejorIdx, esNuevo = false, v.x, v.y)
+                }
+                // Si se agarra el punto medio `+` de un segmento, crea un quiebre nuevo al vuelo.
+                if (t.quiebres.size < MAX_QUIEBRES_TRAMO) {
+                    var segIdx = -1
+                    var segDist = 24 * densidad
+                    var midX = 0.0
+                    var midY = 0.0
+                    for (i in 0 until recorrido.size - 1) {
+                        val u = recorrido[i]
+                        val v = recorrido[i + 1]
+                        val su = vista.aPantalla(u.x, u.y)
+                        val sv = vista.aPantalla(v.x, v.y)
+                        if ((sv - su).getDistance() < 44 * densidad) continue
+                        val centro = Offset((su.x + sv.x) / 2f, (su.y + sv.y) / 2f)
+                        val d = (centro - pos).getDistance()
+                        if (d < segDist) {
+                            segDist = d
+                            segIdx = i
+                            midX = (u.x + v.x) / 2.0
+                            midY = (u.y + v.y) / 2.0
+                        }
+                    }
+                    if (segIdx >= 0) {
+                        return Agarre.MoverQuiebre(t, segIdx, esNuevo = true, midX, midY)
+                    }
+                }
+            }
+            null -> Unit
         }
         return Agarre.Fondo
     }
@@ -454,6 +525,24 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             }
             is Agarre.MoverPunto -> Arrastre.DePunto(agarre.p.id, agarre.p.x + dx, agarre.p.y + dy)
             is Agarre.MoverFondo -> Arrastre.DeFondo(agarre.fondo.x + dx, agarre.fondo.y + dy)
+            is Agarre.MoverQuiebre -> {
+                val t = agarre.tramo
+                val recorrido = obraActual.recorridoDeTramo(t) ?: return null
+                val vecinos = buildList {
+                    recorrido.getOrNull(agarre.indice)?.let { add(it) }
+                    val idxSig = if (agarre.esNuevo) agarre.indice + 1 else agarre.indice + 2
+                    recorrido.getOrNull(idxSig)?.let { add(it) }
+                }
+                val res = obraActual.engancharQuiebre(agarre.inicioX + dx, agarre.inicioY + dy, vecinos, tolerancia)
+                val nuevoV = Vertice(res.x, res.y)
+                val lista = t.quiebres.toMutableList()
+                if (agarre.esNuevo) {
+                    lista.add(agarre.indice.coerceIn(0, lista.size), nuevoV)
+                } else if (agarre.indice in lista.indices) {
+                    lista[agarre.indice] = nuevoV
+                }
+                Arrastre.DeQuiebre(t.id, lista, agarre.indice, res.guiaX, res.guiaY)
+            }
         }
     }
 
@@ -472,11 +561,20 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
         for (t in o.tramos) {
             val a = porId[t.desdePuntoId] ?: continue
             val b = porId[t.hastaPuntoId] ?: continue
-            val pa = vista.aPantalla(a.x, a.y)
-            val pb = vista.aPantalla(b.x, b.y)
-            val d = distanciaPuntoASegmento(pos.x.toDouble(), pos.y.toDouble(), pa.x.toDouble(), pa.y.toDouble(), pb.x.toDouble(), pb.y.toDouble())
-            if (d < mejorDist) {
-                mejorDist = d
+            var prev = vista.aPantalla(a.x, a.y)
+            for (q in t.quiebres) {
+                val cur = vista.aPantalla(q.x, q.y)
+                val d = distanciaPuntoASegmento(pos.x.toDouble(), pos.y.toDouble(), prev.x.toDouble(), prev.y.toDouble(), cur.x.toDouble(), cur.y.toDouble())
+                if (d < mejorDist) {
+                    mejorDist = d
+                    mejor = t
+                }
+                prev = cur
+            }
+            val fin = vista.aPantalla(b.x, b.y)
+            val dFin = distanciaPuntoASegmento(pos.x.toDouble(), pos.y.toDouble(), prev.x.toDouble(), prev.y.toDouble(), fin.x.toDouble(), fin.y.toDouble())
+            if (dFin < mejorDist) {
+                mejorDist = dFin
                 mejor = t
             }
         }
@@ -555,6 +653,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                                     is Arrastre.DeAmbiente -> vm.moverAmbiente(a.id, a.x, a.y, a.ancho, a.alto, redondearMedidas = false)
                                     is Arrastre.DePunto -> vm.moverPunto(a.id, a.x, a.y)
                                     is Arrastre.DeFondo -> vm.moverFondo(a.x, a.y)
+                                    is Arrastre.DeQuiebre -> vm.actualizarQuiebresTramo(a.tramoId, a.quiebres)
                                     null -> Unit
                                 }
                                 arrastre = null
@@ -788,6 +887,7 @@ private fun DrawScope.dibujarPlano(
 ) {
     val arrastreAmbiente = arrastre as? Arrastre.DeAmbiente
     val arrastrePunto = arrastre as? Arrastre.DePunto
+    val arrastreQuiebre = arrastre as? Arrastre.DeQuiebre
 
     // Los grandes primero, así los de adentro (la cocina en el sector) quedan arriba.
     for (original in datos.ambientesOrdenados) {
@@ -945,19 +1045,19 @@ private fun DrawScope.dibujarPlano(
         }
     }
 
-    // Guías de enganche magnético mientras se arrastra un ambiente.
-    if (arrastreAmbiente != null) {
-        arrastreAmbiente.guiaX?.let { gx ->
-            val px = vista.aPantalla(gx, 0.0).x
-            drawLine(c.aviso, Offset(px, 0f), Offset(px, size.height), 1.5f * density, pathEffect = guiaTrazo)
-        }
-        arrastreAmbiente.guiaY?.let { gy ->
-            val py = vista.aPantalla(0.0, gy).y
-            drawLine(c.aviso, Offset(0f, py), Offset(size.width, py), 1.5f * density, pathEffect = guiaTrazo)
-        }
+    // Guías de enganche magnético mientras se arrastra un ambiente o un quiebre de cable.
+    val guiaX = arrastreAmbiente?.guiaX ?: arrastreQuiebre?.guiaX
+    val guiaY = arrastreAmbiente?.guiaY ?: arrastreQuiebre?.guiaY
+    if (guiaX != null) {
+        val px = vista.aPantalla(guiaX, 0.0).x
+        drawLine(c.aviso, Offset(px, 0f), Offset(px, size.height), 1.5f * density, pathEffect = guiaTrazo)
+    }
+    if (guiaY != null) {
+        val py = vista.aPantalla(0.0, guiaY).y
+        drawLine(c.aviso, Offset(0f, py), Offset(size.width, py), 1.5f * density, pathEffect = guiaTrazo)
     }
 
-    // Tramos de cableado entre cajas (debajo de los círculos de puntos y siguiendo arrastres en vivo sin boxear Pair).
+    // Tramos de cableado entre cajas (polilíneas con conductores paralelos siguiendo arrastres en vivo).
     fun puntoX(p: Punto): Double = when {
         arrastrePunto?.id == p.id -> arrastrePunto.x
         arrastreAmbiente != null && p.id in arrastreAmbiente.puntos -> p.x + arrastreAmbiente.dx
@@ -977,15 +1077,32 @@ private fun DrawScope.dibujarPlano(
         val y1 = puntoY(p1)
         val x2 = puntoX(p2)
         val y2 = puntoY(p2)
-        val s1 = vista.aPantalla(x1, y1)
-        val s2 = vista.aPantalla(x2, y2)
-        val dx = s2.x - s1.x
-        val dy = s2.y - s1.y
-        val largoPx = hypot(dx, dy)
+
+        val quiebresActuales = when {
+            arrastreQuiebre?.tramoId == tramo.id -> arrastreQuiebre.quiebres
+            arrastreAmbiente != null && tramo.quiebres.isNotEmpty() &&
+                tramo.desdePuntoId in arrastreAmbiente.puntos && tramo.hastaPuntoId in arrastreAmbiente.puntos ->
+                tramo.quiebres.map { v -> Vertice(v.x + arrastreAmbiente.dx, v.y + arrastreAmbiente.dy) }
+            else -> tramo.quiebres
+        }
+
+        val verticesMetros = ArrayList<Vertice>(quiebresActuales.size + 2).apply {
+            add(Vertice(x1, y1))
+            addAll(quiebresActuales)
+            add(Vertice(x2, y2))
+        }
+        val nVert = verticesMetros.size
+        val sx = FloatArray(nVert)
+        val sy = FloatArray(nVert)
+        var largoPx = 0f
+        for (i in 0 until nVert) {
+            val s = vista.aPantalla(verticesMetros[i].x, verticesMetros[i].y)
+            sx[i] = s.x
+            sy[i] = s.y
+            if (i > 0) largoPx += hypot(sx[i] - sx[i - 1], sy[i] - sy[i - 1])
+        }
         if (largoPx < 1f) continue
 
-        val nx = -dy / largoPx
-        val ny = dx / largoPx
         val k = tramo.colores.size
         val sep = if (k > 5) 2.5f * density else 3.2f * density
         val grosor = if (k > 5) 2.2f * density else 2.6f * density
@@ -997,19 +1114,18 @@ private fun DrawScope.dibujarPlano(
 
         if (tramoElegido || conectadoAPuntoElegido) {
             val anchoResaltado = (k - 1).coerceAtLeast(0) * sep + grosor + 8f * density
-            drawLine(
+            val rutaBase = pathDesdePolilinea(sx, sy)
+            drawPath(
+                rutaBase,
                 c.acento.copy(alpha = if (tramoElegido) 0.30f else 0.16f),
-                s1,
-                s2,
-                anchoResaltado,
-                cap = StrokeCap.Round,
+                style = Stroke(anchoResaltado, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
 
         tramo.colores.forEachIndexed { idx, colorCable ->
             val desp = (idx - (k - 1) / 2f) * sep
-            val a = Offset(s1.x + nx * desp, s1.y + ny * desp)
-            val b = Offset(s2.x + nx * desp, s2.y + ny * desp)
+            val (ox, oy) = desplazarPolilineaPantalla(sx, sy, desp)
+            val ruta = pathDesdePolilinea(ox, oy)
             // Contorno de contraste para que el negro se vea en modo oscuro y el blanco en modo claro.
             val contorno = when {
                 colorCable == ColorCable.Negro && c.esOscuro -> Color(0xFFD0DCEB).copy(alpha = 0.65f * alfaCable)
@@ -1018,27 +1134,58 @@ private fun DrawScope.dibujarPlano(
                 else -> null
             }
             if (contorno != null) {
-                drawLine(contorno, a, b, grosor + 1.4f * density, cap = StrokeCap.Round)
+                drawPath(ruta, contorno, style = Stroke(grosor + 1.4f * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            drawLine(Color(colorCable.argb).copy(alpha = alfaCable), a, b, grosor, cap = StrokeCap.Round)
+            drawPath(
+                ruta,
+                Color(colorCable.argb).copy(alpha = alfaCable),
+                style = Stroke(grosor, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
             val sec = colorCable.argbSecundario
             if (sec != null) {
-                drawLine(
+                drawPath(
+                    ruta,
                     Color(sec).copy(alpha = alfaCable),
-                    a,
-                    b,
-                    grosor,
-                    cap = StrokeCap.Butt,
-                    pathEffect = tierraTrazo,
+                    style = Stroke(grosor, cap = StrokeCap.Butt, join = StrokeJoin.Round, pathEffect = tierraTrazo),
                 )
             }
         }
 
         if (largoPx >= 34 * density || tramoElegido) {
-            val dist = tramo.distanciaManual ?: hypot(x2 - x1, y2 - y1)
+            val dist = tramo.distanciaManual ?: longitudPolilinea(verticesMetros)
             val etiquetaDist = if (tramo.distanciaManual != null) "${metros(dist)}*" else metros(dist)
-            val medio = Offset((s1.x + s2.x) / 2f, (s1.y + s2.y) / 2f)
-            etiqueta(medidor, etiquetaDist, medio, c, destacada = tramoElegido)
+            val medioM = puntoMedioPolilinea(verticesMetros)
+            val medio = vista.aPantalla(medioM.x, medioM.y)
+            // Si el tramo está elegido, desplazamos apenas la etiqueta para no tapar los tiradores de quiebre.
+            val offsetEtiqueta = if (tramoElegido) Offset(medio.x, medio.y - 16 * density) else medio
+            etiqueta(medidor, etiquetaDist, offsetEtiqueta, c, destacada = tramoElegido)
+        }
+
+        // Tiradores de quiebre arrastrables cuando el cable está elegido.
+        if (tramoElegido) {
+            if (quiebresActuales.size < MAX_QUIEBRES_TRAMO && arrastreQuiebre == null) {
+                // Puntito `+` sutil en la mitad de cada segmento largo para crear un quiebre arrastrando.
+                for (i in 0 until nVert - 1) {
+                    val segLen = hypot(sx[i + 1] - sx[i], sy[i + 1] - sy[i])
+                    if (segLen < 44 * density) continue
+                    val mx = (sx[i] + sx[i + 1]) / 2f
+                    val my = (sy[i] + sy[i + 1]) / 2f
+                    val posMas = Offset(mx, my)
+                    val rMas = 7.5f * density
+                    drawCircle(c.etiquetaFondo, rMas, posMas)
+                    drawCircle(c.acento, rMas, posMas, style = Stroke(1.3f * density))
+                    val cruz = 3.2f * density
+                    drawLine(c.acento, Offset(mx - cruz, my), Offset(mx + cruz, my), 1.4f * density, cap = StrokeCap.Round)
+                    drawLine(c.acento, Offset(mx, my - cruz), Offset(mx, my + cruz), 1.4f * density, cap = StrokeCap.Round)
+                }
+            }
+            quiebresActuales.forEachIndexed { idx, v ->
+                val posQ = vista.aPantalla(v.x, v.y)
+                val activo = arrastreQuiebre?.tramoId == tramo.id && arrastreQuiebre.indiceActivo == idx
+                drawCircle(c.planoFondo, (if (activo) 11.5f else 9.5f) * density, posQ)
+                drawCircle(if (activo) c.aviso else c.acento, (if (activo) 8.5f else 7f) * density, posQ)
+                drawCircle(c.sobreAcento, 2.4f * density, posQ)
+            }
         }
     }
 
@@ -1969,6 +2116,35 @@ private fun PanelTramo(vm: ElectroViewModel, obra: Obra, t: TramoCable) {
             BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
         }
 
+        val esEnL1 = remember(obra, t) { t.quiebres.size == 1 && obra.quiebresEnL(t, horizontalPrimero = true) == t.quiebres }
+        val esEnL2 = remember(obra, t) { t.quiebres.size == 1 && obra.quiebresEnL(t, horizontalPrimero = false) == t.quiebres }
+        ConEtiqueta("Recorrido (seguí paredes con los puntos del cable)") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Boton(
+                    "Recto",
+                    { vm.tramoRecto(t.id) },
+                    color = if (t.quiebres.isEmpty()) c.acento else c.texto,
+                )
+                Boton(
+                    "En L 1",
+                    { vm.tramoEnL(t.id, horizontalPrimero = true) },
+                    color = if (esEnL1) c.acento else c.texto,
+                )
+                Boton(
+                    "En L 2",
+                    { vm.tramoEnL(t.id, horizontalPrimero = false) },
+                    color = if (esEnL2) c.acento else c.texto,
+                )
+                if (t.quiebres.size < MAX_QUIEBRES_TRAMO) {
+                    Boton("+ Quiebre", { vm.agregarQuiebreTramo(t.id) })
+                }
+                if (t.quiebres.isNotEmpty()) {
+                    Boton("Quitar quiebre", { vm.quitarUltimoQuiebreTramo(t.id) }, color = c.gris)
+                }
+            }
+            Nota("Arrastrá los puntos azules (o el «+» del cable) para pegarlo a paredes o esquinas.")
+        }
+
         ConEtiqueta("Colores de cable en este tramo (tocá para sumar o quitar)") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (colCable in ColorCable.entries) {
@@ -2057,4 +2233,73 @@ private fun MuestraCable(colCable: ColorCable) {
             style = Stroke(1f * density),
         )
     }
+}
+
+private fun pathDesdePolilinea(xs: FloatArray, ys: FloatArray): Path = Path().apply {
+    if (xs.isEmpty()) return@apply
+    moveTo(xs[0], ys[0])
+    for (i in 1 until xs.size) {
+        lineTo(xs[i], ys[i])
+    }
+}
+
+/**
+ * Desplaza una polilínea en pantalla una distancia perpendicular [desp] manteniendo paralelos
+ * los conductores en las esquinas (con tope de inglete para evitar picos en ángulos muy cerrados).
+ */
+internal fun desplazarPolilineaPantalla(xs: FloatArray, ys: FloatArray, desp: Float): Pair<FloatArray, FloatArray> {
+    // Filtra vértices repetidos muy pegados para evitar normales degeneradas.
+    val cx = FloatArray(xs.size)
+    val cy = FloatArray(ys.size)
+    var m = 0
+    for (i in xs.indices) {
+        if (m == 0 || hypot(xs[i] - cx[m - 1], ys[i] - cy[m - 1]) >= 0.5f) {
+            cx[m] = xs[i]
+            cy[m] = ys[i]
+            m++
+        }
+    }
+    if (m < 2) return xs to ys
+    val limpioX = if (m == xs.size) cx else cx.copyOf(m)
+    val limpioY = if (m == ys.size) cy else cy.copyOf(m)
+    if (desp == 0f) return limpioX to limpioY
+
+    val nx = FloatArray(m - 1)
+    val ny = FloatArray(m - 1)
+    for (i in 0 until m - 1) {
+        val dx = limpioX[i + 1] - limpioX[i]
+        val dy = limpioY[i + 1] - limpioY[i]
+        val len = hypot(dx, dy)
+        nx[i] = -dy / len
+        ny[i] = dx / len
+    }
+
+    val ox = FloatArray(m)
+    val oy = FloatArray(m)
+    ox[0] = limpioX[0] + nx[0] * desp
+    oy[0] = limpioY[0] + ny[0] * desp
+    ox[m - 1] = limpioX[m - 1] + nx[m - 2] * desp
+    oy[m - 1] = limpioY[m - 1] + ny[m - 2] * desp
+
+    for (j in 1 until m - 1) {
+        val nAx = nx[j - 1]
+        val nAy = ny[j - 1]
+        val nBx = nx[j]
+        val nBy = ny[j]
+        val bx = nAx + nBx
+        val by = nAy + nBy
+        val bLen = hypot(bx, by)
+        if (bLen < 0.05f) {
+            ox[j] = limpioX[j] + nAx * desp
+            oy[j] = limpioY[j] + nAy * desp
+        } else {
+            val ux = bx / bLen
+            val uy = by / bLen
+            val proj = (nAx * ux + nAy * uy).coerceAtLeast(0.05f)
+            val escala = (1f / proj).coerceAtMost(2.2f)
+            ox[j] = limpioX[j] + ux * desp * escala
+            oy[j] = limpioY[j] + uy * desp * escala
+        }
+    }
+    return ox to oy
 }
