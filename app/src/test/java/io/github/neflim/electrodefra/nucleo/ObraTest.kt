@@ -1456,4 +1456,60 @@ class ObraTest {
         val desdeV9 = libroDesdeJson(jsonV9SinQuiebres)
         assertTrue(desdeV9.obra(obra)!!.tramo(tramoId)!!.quiebres.isEmpty())
     }
+
+    @Test
+    fun siguienteNombrePuntoYAgregarPuntoConNota() {
+        var (l, obra, _) = conObra()
+        val tipoLuz = l.tipo(luz)!!
+        val tipoToma = l.tipo(toma)!!
+
+        assertEquals("Luz 1", l.obra(obra)!!.siguienteNombrePunto(tipoLuz))
+        l = l.agregarPunto(obra, luz, 1.0, 1.0, nota = "  luz 1 ")
+        assertEquals("luz 1", l.obra(obra)!!.punto(l.ultimoId)!!.nota)
+        // Sin distinguir mayúsculas ni tildes, salta al siguiente libre.
+        assertEquals("Luz 2", l.obra(obra)!!.siguienteNombrePunto(tipoLuz))
+        l = l.agregarPunto(obra, luz, 2.0, 1.0, nota = "Luz 3")
+        assertEquals("Luz 2", l.obra(obra)!!.siguienteNombrePunto(tipoLuz))
+        l = l.agregarPunto(obra, luz, 3.0, 1.0, nota = "Luz 2")
+        assertEquals("Luz 4", l.obra(obra)!!.siguienteNombrePunto(tipoLuz))
+        // Otro tipo mantiene su propia numeración.
+        assertEquals("Toma 1", l.obra(obra)!!.siguienteNombrePunto(tipoToma))
+    }
+
+    @Test
+    fun parseoDeVersionYReleaseDeGitHub() {
+        assertEquals(VersionApp(1, 4, 0, 25), parsearVersion("v1.4.0-build.25"))
+        assertEquals(VersionApp(1, 3, 0, 1), parsearVersion("1.3.0-build.1"))
+        assertEquals(VersionApp(2, 0, 0, 0), parsearVersion("v2.0"))
+        assertNull(parsearVersion("beta"))
+
+        assertTrue(esVersionMasNueva("1.3.0-build.24", 24, "v1.4.0-build.25"))
+        assertTrue(esVersionMasNueva("1.4.0-build.25", 25, "v1.4.0-build.26"))
+        assertFalse(esVersionMasNueva("1.4.0-build.25", 25, "v1.4.0-build.25"))
+        assertFalse(esVersionMasNueva("1.4.0-build.1", 1, "v1.3.0-build.24"))
+
+        val jsonValido = """
+            {
+              "tag_name": "v1.4.0-build.30",
+              "draft": false,
+              "prerelease": false,
+              "body": "Mejoras de obra",
+              "assets": [
+                {"name": "notas.txt", "size": 120, "browser_download_url": "https://github.com/Neflim/electro-defra/releases/download/v1.4.0-build.30/notas.txt"},
+                {"name": "electro-defra.apk", "size": 1350000, "browser_download_url": "https://github.com/Neflim/electro-defra/releases/download/v1.4.0-build.30/electro-defra.apk"}
+              ]
+            }
+        """.trimIndent()
+        val info = parsearReleaseGitHub(jsonValido)!!
+        assertEquals("v1.4.0-build.30", info.tag)
+        assertEquals("1.4.0", info.versionVisible)
+        assertEquals(1350000L, info.tamanoBytes)
+        assertTrue(info.urlApk.endsWith("electro-defra.apk"))
+
+        // Rechaza borradores, prereleases y URLs fuera del repositorio oficial.
+        assertNull(parsearReleaseGitHub(jsonValido.replace("\"draft\": false", "\"draft\": true")))
+        assertNull(parsearReleaseGitHub(jsonValido.replace("\"prerelease\": false", "\"prerelease\": true")))
+        assertNull(parsearReleaseGitHub(jsonValido.replace("https://github.com/Neflim/electro-defra/", "https://otro.ejemplo/")))
+        assertNull(parsearReleaseGitHub("{invalido"))
+    }
 }

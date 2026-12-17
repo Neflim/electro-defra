@@ -392,6 +392,18 @@ data class Obra(
     fun totales(): Map<Long, Int> = puntos.groupingBy { it.tipo }.eachCount()
 
     /**
+     * Próximo nombre sugerido para un punto de ese tipo (ej. «Luz 1», «Luz 2», «Toma 3»),
+     * evitando repetir nombres existentes en la obra sin distinguir tildes ni mayúsculas.
+     */
+    fun siguienteNombrePunto(tipo: TipoPunto): String {
+        val base = tipo.nombre.trim().ifEmpty { "Punto" }
+        val usados = puntos.map { sinTildes(it.nota) }.filter { it.isNotEmpty() }.toSet()
+        var n = 1
+        while (sinTildes("$base $n") in usados) n++
+        return "$base $n"
+    }
+
+    /**
      * Puntos que tienen nota o alguna foto, ordenados por ambiente.
      * Si [consulta] no está vacía, filtra por nota, ambiente, tipo o circuito (sin importar tildes).
      */
@@ -933,10 +945,10 @@ data class Libro(
     // ---- Puntos ----
 
     /** El nuevo es el de id [ultimoId]. Toma el circuito del ambiente donde cae. */
-    fun agregarPunto(obraId: Long, tipo: Long, x: Double, y: Double): Libro {
+    fun agregarPunto(obraId: Long, tipo: Long, x: Double, y: Double, nota: String = ""): Libro {
         if (tipo(tipo) == null) throw Aviso("Ese tipo de punto ya no existe")
         val id = ultimoId + 1
-        return conObra(obraId) { o -> o.copy(puntos = o.puntos + Punto(id, tipo, x, y)) }.copy(ultimoId = id)
+        return conObra(obraId) { o -> o.copy(puntos = o.puntos + Punto(id, tipo, x, y, nota = nota.trim())) }.copy(ultimoId = id)
     }
 
     fun moverPunto(obraId: Long, id: Long, x: Double, y: Double): Libro =

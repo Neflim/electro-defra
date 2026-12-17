@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.EstadoActualizacion
 import io.github.neflim.electrodefra.Mensaje
 import io.github.neflim.electrodefra.Pantalla
 import io.github.neflim.electrodefra.nucleo.EstadoObra
@@ -80,6 +84,12 @@ fun PantallaObras(vm: ElectroViewModel) {
             accion = { BotonIcono(Iconos.Ajustes, "Ajustes", { vm.ir(Pantalla.Ajustes) }) },
         )
         Pagina {
+            val estadoAct = vm.estadoActualizacion
+            if (!vm.formObra.abierto && !vm.avisoActualizacionOculto &&
+                (estadoAct is EstadoActualizacion.Disponible || estadoAct is EstadoActualizacion.Descargando)
+            ) {
+                item { TarjetaActualizacionDisponible(vm) }
+            }
             val obraOfrecida = vm.ofrecerPdfPresupuestoId?.let { vm.libro.obra(it) }
             if (obraOfrecida != null && !vm.formObra.abierto) {
                 item { TarjetaOfrecerPdf(vm, obraOfrecida) }
@@ -260,6 +270,45 @@ private fun TarjetaOfrecerPdf(vm: ElectroViewModel, obra: Obra) {
             )
             Boton("Revisar presupuesto", { vm.abrirResumenDeObra(obra.id) })
             Boton("Ahora no", vm::descartarOfrecimientoPdf)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TarjetaActualizacionDisponible(vm: ElectroViewModel) {
+    val c = colores
+    val contexto = LocalContext.current
+    val estado = vm.estadoActualizacion
+    Tarjeta(borde = c.acento, banda = c.acento) {
+        when (estado) {
+            is EstadoActualizacion.Disponible -> {
+                Titulo("Nueva versión disponible: v${estado.info.versionVisible}")
+                Nota(
+                    if (estado.apkLocal != null) {
+                        "Ya descargada. Tocá Instalar para actualizar encima sin perder tus obras."
+                    } else {
+                        "Actualizá directo desde acá sin perder tus obras ni fotos."
+                    },
+                    color = c.texto,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotonPrincipal(
+                        if (estado.apkLocal != null) "Instalar" else "Actualizar",
+                        { vm.descargarEInstalarActualizacion(contexto) },
+                        icono = Iconos.Descargar,
+                    )
+                    Boton("Ahora no", vm::ocultarBannerActualizacion)
+                }
+            }
+            is EstadoActualizacion.Descargando -> {
+                val pct = (estado.progreso * 100).toInt().coerceIn(0, 100)
+                Titulo("Descargando v${estado.info.versionVisible}… $pct%")
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(c.rielBarra)) {
+                    Box(Modifier.fillMaxWidth(estado.progreso.coerceIn(0.04f, 1f)).fillMaxHeight().background(c.acento))
+                }
+            }
+            else -> Unit
         }
     }
 }

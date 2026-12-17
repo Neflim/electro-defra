@@ -6,12 +6,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import io.github.neflim.electrodefra.BuildConfig
 import io.github.neflim.electrodefra.Borrable
 import io.github.neflim.electrodefra.ElectroViewModel
+import io.github.neflim.electrodefra.EstadoActualizacion
 import io.github.neflim.electrodefra.nucleo.catalogoMateriales
 import io.github.neflim.electrodefra.nucleo.pesos
 import kotlinx.coroutines.launch
@@ -114,11 +122,61 @@ fun PantallaAjustes(vm: ElectroViewModel) {
                     Nota("Restaurar reemplaza todo por lo de la copia (guardando antes un respaldo). También acepta copias viejas en .json.")
                 }
             }
-            item {
-                Tarjeta {
-                    Titulo("Electro Defra")
-                    Nota("Versión ${BuildConfig.VERSION_NAME}. Sin cuentas ni internet: todo queda en el celular.")
+            item { TarjetaActualizaciones(vm) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TarjetaActualizaciones(vm: ElectroViewModel) {
+    val c = colores
+    val contexto = LocalContext.current
+    val estado = vm.estadoActualizacion
+    Tarjeta(
+        borde = if (estado is EstadoActualizacion.Disponible) c.acento else c.borde,
+        banda = if (estado is EstadoActualizacion.Disponible) c.acento else null,
+    ) {
+        Titulo("Electro Defra y actualizaciones")
+        Nota("Versión instalada: ${BuildConfig.VERSION_NAME}. Tus obras quedan 100 % en el celular; solo usa internet para buscar actualizaciones.")
+        when (estado) {
+            EstadoActualizacion.Inactivo -> Unit
+            EstadoActualizacion.Buscando -> Nota("Buscando versión nueva en GitHub…", color = c.acento)
+            EstadoActualizacion.AlDia -> Nota("Ya tenés la última versión instalada.", color = c.ok)
+            is EstadoActualizacion.Error -> Nota(estado.mensaje, color = c.error)
+            is EstadoActualizacion.Disponible -> {
+                val tamMb = if (estado.info.tamanoBytes > 0L) {
+                    " (%.1f MB)".format(estado.info.tamanoBytes / (1024.0 * 1024.0))
+                } else {
+                    ""
                 }
+                Nota("Hay una versión nueva disponible: v${estado.info.versionVisible}$tamMb", color = c.acento)
+                if (estado.apkLocal != null) {
+                    Nota("Ya descargada y lista para instalar encima sin perder tus obras.", color = c.ok)
+                }
+            }
+            is EstadoActualizacion.Descargando -> {
+                val pct = (estado.progreso * 100).toInt().coerceIn(0, 100)
+                Nota("Descargando v${estado.info.versionVisible}… $pct%", color = c.acento)
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(c.rielBarra)) {
+                    Box(Modifier.fillMaxWidth(estado.progreso.coerceIn(0.04f, 1f)).fillMaxHeight().background(c.acento))
+                }
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (estado is EstadoActualizacion.Disponible) {
+                BotonPrincipal(
+                    if (estado.apkLocal != null) "Instalar v${estado.info.versionVisible}" else "Descargar e instalar",
+                    { vm.descargarEInstalarActualizacion(contexto) },
+                    icono = Iconos.Descargar,
+                )
+            }
+            if (estado !is EstadoActualizacion.Descargando) {
+                Boton(
+                    if (estado is EstadoActualizacion.Buscando) "Buscando…" else "Buscar actualización",
+                    { vm.buscarActualizacion(silenciosa = false) },
+                    icono = Iconos.Actualizar,
+                )
             }
         }
     }

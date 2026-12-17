@@ -129,4 +129,28 @@ object Iconos {
         "m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65",
         "m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65",
     )
+    /** Regla para activar/desactivar todas las distancias en el plano (Lucide ruler). */
+    val Regla = icono(
+        "regla",
+        "M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z",
+        "m14.5 12.5 2-2",
+        "m11.5 9.5 2-2",
+        "m8.5 6.5 2-2",
+        "m17.5 15.5 2-2",
+    )
+    /** Descargar actualización (Lucide download). */
+    val Descargar = icono(
+        "descargar",
+        "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+        "m7 10 5 5 5-5",
+        "M12 15V3",
+    )
+    /** Buscar actualización (Lucide refresh-cw). */
+    val Actualizar = icono(
+        "actualizar",
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+        "M21 3v5h-5",
+        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+        "M8 16H3v5",
+    )
 }

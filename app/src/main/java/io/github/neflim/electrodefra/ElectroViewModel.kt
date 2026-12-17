@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import io.github.neflim.electrodefra.nucleo.Almacen
 import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.CANTIDAD_COLORES
@@ -16,6 +17,7 @@ import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.EstadoObra
 import io.github.neflim.electrodefra.nucleo.FondoPlano
 import io.github.neflim.electrodefra.nucleo.Historial
+import io.github.neflim.electrodefra.nucleo.InfoActualizacion
 import io.github.neflim.electrodefra.nucleo.Insumo
 import io.github.neflim.electrodefra.nucleo.LIMITE_INICIAL
 import io.github.neflim.electrodefra.nucleo.LadoPared
@@ -43,7 +45,9 @@ import io.github.neflim.electrodefra.nucleo.tramoEntre
 import io.github.neflim.electrodefra.ui.ModoTema
 import io.github.neflim.electrodefra.ui.Vista
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 import kotlin.math.max
 
@@ -82,6 +86,16 @@ sealed interface Calibracion {
 
 /** Mensaje del último movimiento. `momento` distingue dos iguales seguidos. */
 data class Mensaje(val texto: String, val error: Boolean, val momento: Long = System.nanoTime())
+
+/** Estado del buscador/descargador de actualizaciones desde GitHub Releases. */
+sealed interface EstadoActualizacion {
+    data object Inactivo : EstadoActualizacion
+    data object Buscando : EstadoActualizacion
+    data object AlDia : EstadoActualizacion
+    data class Disponible(val info: InfoActualizacion, val apkLocal: File? = null) : EstadoActualizacion
+    data class Descargando(val info: InfoActualizacion, val progreso: Float) : EstadoActualizacion
+    data class Error(val mensaje: String) : EstadoActualizacion
+}
 
 /** Nueva obra o cambiar una. */
 class FormObra {
@@ -251,12 +265,24 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
     var calibracion by mutableStateOf<Calibracion?>(null)
     /** Atenúa/transparenta los ambientes del plano para ver el cableado con máxima claridad. */
     var fondoPlanoAtenuado by mutableStateOf(false)
+    /** Muestra a la vez las distancias a paredes y altura desde el piso de todos los puntos del plano. */
+    var mostrarCotasPlano by mutableStateOf(false)
+    /** Si está activo, cada punto nuevo se numera solo («Luz 1», «Luz 2»…) al tocar el plano. */
+    var autonumerarPuntos by mutableStateOf(false)
     /** Últimos colores de cable elegidos para agilizar tramos consecutivos. */
     var coloresCableActivos by mutableStateOf(ColorCable.POR_DEFECTO)
     /** Foto de punto abierta a pantalla completa, o `null`. */
     var fotoAbierta by mutableStateOf<FotoAbierta?>(null)
     /** Archivo temporal en `cacheDir/camara/` mientras está abierta la cámara (sobrevive a rotaciones). */
-    var capturaCamaraPendiente: Triple<Long, java.io.File, Uri>? = null
+    var capturaCamaraPendiente: Triple<Long, File, Uri>? = null
+    /** Id del punto que abrió la galería (sobrevive a recomposiciones o cierre del panel). */
+    var puntoFotoPendienteId: Long? = null
+    /** Estado del chequeo y descarga de actualizaciones desde GitHub Releases. */
+    var estadoActualizacion by mutableStateOf<EstadoActualizacion>(EstadoActualizacion.Inactivo)
+        private set
+    var avisoActualizacionOculto by mutableStateOf(false)
+        private set
+    private var yaBuscoActualizacionAlInicio = false
     /** Sube al reemplazar o quitar una foto para recargar Bitmaps desde disco. */
     var versionFondo by mutableIntStateOf(0)
         private set
@@ -543,6 +569,22 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun alternarCotasPlano() {
+        mostrarCotasPlano = !mostrarCotasPlano
+        mensaje = Mensaje(
+            if (mostrarCotasPlano) "Mostrando distancias a paredes y piso en todo el plano" else "Distancias globales ocultas",
+            false,
+        )
+    }
+
+    fun alternarAutonumerar() {
+        autonumerarPuntos = !autonumerarPuntos
+        mensaje = Mensaje(
+            if (autonumerarPuntos) "Autonumerar activado: los puntos nuevos se numeran solos (ej. Luz 1)" else "Autonumeración desactivada",
+            false,
+        )
+    }
+
     /** Inicia un tramo de cable saliendo directamente desde [puntoId]. */
     fun iniciarCableDesde(puntoId: Long) {
         seleccion = null
@@ -674,9 +716,25 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         aConfirmar = null
     }
 
-    /** Registra la foto recién importada en la obra, centrada en (cx, cy) con ~10 m en su lado mayor. */
-    fun aplicarFondoImportado(importado: FondoImportado, cx: Double, cy: Double) {
+    /** Importa la foto de fondo en `viewModelScope` para que nunca se cancele al volver de la galería. */
+    fun importarFotoDeFondo(uri: Uri, cx: Double, cy: Double) {
         val id = obraId ?: return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val importado = withContext(Dispatchers.IO) { importarFondo(ctx, id, uri) }
+                aplicarFondoImportado(importado, cx, cy, id)
+            } catch (e: Aviso) {
+                error(e.message.orEmpty())
+            } catch (e: Exception) {
+                error("No se pudo cargar la foto: ${e.message ?: "error inesperado"}")
+            }
+        }
+    }
+
+    /** Registra la foto recién importada en la obra, centrada en (cx, cy) con ~10 m en su lado mayor. */
+    fun aplicarFondoImportado(importado: FondoImportado, cx: Double, cy: Double, destinoObraId: Long? = obraId) {
+        val id = destinoObraId ?: return
         val metrosPorPixel = 10.0 / max(importado.anchoPx, importado.altoPx).coerceAtLeast(1)
         val anchoM = importado.anchoPx * metrosPorPixel
         val altoM = importado.altoPx * metrosPorPixel
@@ -803,9 +861,12 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     fun ponerPunto(x: Double, y: Double) {
         val id = obraId ?: return
-        val tipo = (modo as? Modo.Poner)?.tipo ?: return
+        val tipoId = (modo as? Modo.Poner)?.tipo ?: return
         modificar(registrarHistorial = true) { l ->
-            val nuevo = l.agregarPunto(id, tipo, x, y)
+            val o = l.obra(id) ?: throw Aviso("Esa obra ya no existe")
+            val t = l.tipo(tipoId) ?: throw Aviso("Ese tipo de punto ya no existe")
+            val notaAuto = if (autonumerarPuntos) o.siguienteNombrePunto(t) else ""
+            val nuevo = l.agregarPunto(id, tipoId, x, y, notaAuto)
             nuevo to avisoDeConteo(nuevo, nuevo.ultimoId)
         }
     }
@@ -815,15 +876,16 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
         val o = l.obra(obraId) ?: return ""
         val p = o.punto(punto) ?: return ""
         val t = l.tipo(p.tipo) ?: return ""
-        val c = o.circuitoDe(p) ?: return if (t.cuenta) "${t.nombre} sin circuito: elegí uno para el ambiente" else t.nombre
+        val etiqueta = p.nota.ifBlank { t.nombre }
+        val c = o.circuitoDe(p) ?: return if (t.cuenta) "$etiqueta sin circuito: elegí uno para el ambiente" else etiqueta
         val e = o.estados(l.tipos).first { it.circuito.id == c }
         val conteo = "${e.circuito.nombre}: ${e.bocas} de ${e.circuito.limite}"
         return when {
             e.pasado -> {
                 val de = -e.libres
-                "${t.nombre} en $conteo. ¡Te pasaste por $de ${plural("boca", de)}!"
+                "$etiqueta en $conteo. ¡Te pasaste por $de ${plural("boca", de)}!"
             }
-            else -> "${t.nombre} en $conteo"
+            else -> "$etiqueta en $conteo"
         }
     }
 
@@ -842,7 +904,12 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
                 if (circuito == -1L) p.circuito else circuito,
                 nota ?: p.nota,
             )
-            nuevo to if (nota != null) "Nota guardada" else avisoDeConteo(nuevo, punto)
+            val aviso = if (nota != null) {
+                if (nota.isBlank()) "Nombre quitado" else "Nombre guardado: ${nota.trim()}"
+            } else {
+                avisoDeConteo(nuevo, punto)
+            }
+            nuevo to aviso
         }
     }
 
@@ -858,21 +925,154 @@ class ElectroViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Fotos de punto ----
 
-    fun siguienteNombreFoto(puntoId: Long): String? {
-        val id = obraId ?: return null
-        return try {
+    /** Importa una foto de galería para [puntoId] en `viewModelScope` (no se cancela si se cierra el panel). */
+    fun importarFotoDePuntoDesdeUri(puntoId: Long, uri: Uri) {
+        val id = obraId ?: return
+        val nombre = try {
             libro.siguienteNombreFotoPunto(id, puntoId)
         } catch (e: Aviso) {
             error(e.message.orEmpty())
-            null
+            return
+        }
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { importarFotoPunto(ctx, uri, nombre) }
+                agregarFotoPunto(puntoId, nombre, id)
+            } catch (e: Aviso) {
+                error(e.message.orEmpty())
+            } catch (e: Exception) {
+                error("No se pudo guardar la foto: ${e.message ?: "error inesperado"}")
+            }
         }
     }
 
-    fun agregarFotoPunto(puntoId: Long, archivo: String) {
-        val id = obraId ?: return
+    /** Importa la captura temporal de la cámara para [puntoId] y borra el temporal al terminar. */
+    fun importarFotoDePuntoDesdeCamara(puntoId: Long, archivoTemp: File) {
+        val id = obraId ?: run {
+            archivoTemp.delete()
+            return
+        }
+        val nombre = try {
+            libro.siguienteNombreFotoPunto(id, puntoId)
+        } catch (e: Aviso) {
+            archivoTemp.delete()
+            error(e.message.orEmpty())
+            return
+        }
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        importarFotoPuntoDesdeArchivo(ctx, archivoTemp, nombre)
+                    } finally {
+                        archivoTemp.delete()
+                    }
+                }
+                agregarFotoPunto(puntoId, nombre, id)
+            } catch (e: Aviso) {
+                error(e.message.orEmpty())
+            } catch (e: Exception) {
+                error("No se pudo guardar la foto: ${e.message ?: "error inesperado"}")
+            }
+        }
+    }
+
+    fun agregarFotoPunto(puntoId: Long, archivo: String, destinoObraId: Long? = obraId) {
+        val id = destinoObraId ?: return
         if (modificar(registrarHistorial = true) { l -> l.agregarFotoPunto(id, puntoId, archivo) to "Foto guardada" }) {
             versionFondo++
         }
+    }
+
+    // ---- Actualizaciones ----
+
+    /** Busca el último release en GitHub; en modo silencioso (al abrir) ignora fallos sin molestar offline. */
+    fun buscarActualizacion(silenciosa: Boolean = false) {
+        if (silenciosa && yaBuscoActualizacionAlInicio) return
+        if (estadoActualizacion is EstadoActualizacion.Buscando || estadoActualizacion is EstadoActualizacion.Descargando) return
+        if (silenciosa) yaBuscoActualizacionAlInicio = true
+        val previo = estadoActualizacion as? EstadoActualizacion.Disponible
+        if (!silenciosa) estadoActualizacion = EstadoActualizacion.Buscando
+        viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) { consultarActualizacionDisponible() }
+                if (info != null) {
+                    val apkPrevio = previo?.takeIf { it.info.tag == info.tag }?.apkLocal?.takeIf { it.exists() }
+                    estadoActualizacion = EstadoActualizacion.Disponible(info, apkPrevio)
+                    avisoActualizacionOculto = false
+                } else if (!silenciosa) {
+                    estadoActualizacion = EstadoActualizacion.AlDia
+                    mensaje = Mensaje("Tenés la última versión instalada (${BuildConfig.VERSION_NAME})", false)
+                }
+            } catch (e: Exception) {
+                if (!silenciosa) {
+                    val texto = if (e is Aviso) {
+                        e.message.orEmpty()
+                    } else {
+                        "No se pudo buscar actualizaciones (revisá tu conexión)"
+                    }
+                    estadoActualizacion = EstadoActualizacion.Error(texto)
+                    error(texto)
+                }
+            }
+        }
+    }
+
+    /** Descarga el APK de la actualización disponible (o reutiliza el ya descargado) y abre el instalador. */
+    fun descargarEInstalarActualizacion(contexto: Context) {
+        val actual = estadoActualizacion as? EstadoActualizacion.Disponible ?: return
+        val apkExistente = actual.apkLocal?.takeIf { it.exists() }
+        if (apkExistente != null) {
+            lanzarInstalador(contexto, apkExistente)
+            return
+        }
+        val info = actual.info
+        val appCtx = getApplication<Application>()
+        estadoActualizacion = EstadoActualizacion.Descargando(info, 0f)
+        viewModelScope.launch {
+            try {
+                var ultimoPorcentaje = -1
+                val apk = withContext(Dispatchers.IO) {
+                    descargarApkActualizacion(appCtx, info) { leidos, total ->
+                        if (total > 0L) {
+                            val pct = ((leidos * 100L) / total).toInt().coerceIn(0, 100)
+                            if (pct != ultimoPorcentaje && (pct - ultimoPorcentaje >= 2 || pct == 100)) {
+                                ultimoPorcentaje = pct
+                                val frac = pct / 100f
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    if (estadoActualizacion is EstadoActualizacion.Descargando) {
+                                        estadoActualizacion = EstadoActualizacion.Descargando(info, frac)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                estadoActualizacion = EstadoActualizacion.Disponible(info, apk)
+                lanzarInstalador(contexto, apk)
+            } catch (e: Exception) {
+                estadoActualizacion = EstadoActualizacion.Disponible(info, null)
+                val texto = if (e is Aviso) e.message.orEmpty() else "No se pudo descargar la actualización: ${e.message}"
+                error(texto)
+            }
+        }
+    }
+
+    private fun lanzarInstalador(contexto: Context, apk: File) {
+        try {
+            val abrio = abrirInstaladorApk(contexto, apk)
+            if (!abrio) {
+                mensaje = Mensaje("Habilitá «Permitir desde esta fuente» para Electro Defra y volvé a tocar Instalar", false)
+            }
+        } catch (e: Exception) {
+            error("No se pudo abrir el instalador: ${e.message}")
+        }
+    }
+
+    fun ocultarBannerActualizacion() {
+        avisoActualizacionOculto = true
     }
 
     fun abrirFoto(puntoId: Long, archivo: String) {

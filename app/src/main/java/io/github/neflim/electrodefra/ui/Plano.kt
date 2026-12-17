@@ -43,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,10 +89,7 @@ import io.github.neflim.electrodefra.Seleccion
 import io.github.neflim.electrodefra.cargarBitmapFondo
 import io.github.neflim.electrodefra.cargarBitmapFotoPunto
 import io.github.neflim.electrodefra.crearDestinoCamara
-import io.github.neflim.electrodefra.importarFondo
-import io.github.neflim.electrodefra.importarFotoPunto
 import io.github.neflim.electrodefra.nucleo.Ambiente
-import io.github.neflim.electrodefra.nucleo.Aviso
 import io.github.neflim.electrodefra.nucleo.Circuito
 import io.github.neflim.electrodefra.nucleo.ColorCable
 import io.github.neflim.electrodefra.nucleo.FondoPlano
@@ -122,7 +118,6 @@ import io.github.neflim.electrodefra.nucleo.recorridoDeTramo
 import io.github.neflim.electrodefra.nucleo.redondear
 import io.github.neflim.electrodefra.nucleo.segmentoEn
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -303,34 +298,90 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
     val vista = vm.vista
     val c = colores
     val contexto = LocalContext.current
-    val ambito = rememberCoroutineScope()
     val densidad = LocalDensity.current.density
     var tamano by remember { mutableStateOf(IntSize.Zero) }
     var arrastre by remember(obra.id) { mutableStateOf<Arrastre?>(null) }
     var bitmapFondo by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf<ImageBitmap?>(null) }
     var fondoCargado by remember(obra.fondo?.archivo, vm.versionFondo) { mutableStateOf(obra.fondo == null) }
     // Caché amplio para no re-maquetar nombres, letras ni cotas vivas en cada frame de zoom/arrastre.
-    val medidor = rememberTextMeasurer(cacheSize = 96)
+    val medidor = rememberTextMeasurer(cacheSize = 128)
     val guiaTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 4 * densidad)) }
     val tierraTrazo = remember(densidad) { PathEffect.dashPathEffect(floatArrayOf(6 * densidad, 6 * densidad)) }
 
-    val elegirFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        ambito.launch {
+    fun procesarFondo(uri: android.net.Uri?) {
+        if (uri == null) return
+        val cx = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosX(tamano.width / 2f) else 0.0
+        val cy = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosY((tamano.height - 220 * densidad) / 2f) else 0.0
+        vm.importarFotoDeFondo(uri, cx, cy)
+    }
+
+    val elegirFotoFondoVisual = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::procesarFondo)
+    val elegirFotoFondoContenido = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), ::procesarFondo)
+    val abrirSelectorFoto = {
+        try {
+            if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(contexto)) {
+                elegirFotoFondoVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } else {
+                elegirFotoFondoContenido.launch("image/*")
+            }
+        } catch (_: Exception) {
             try {
-                val importado = withContext(Dispatchers.IO) { importarFondo(contexto, obra.id, uri) }
-                val cx = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosX(tamano.width / 2f) else 0.0
-                val cy = if (tamano != IntSize.Zero && vista.escala > 0f) vista.aMetrosY((tamano.height - 220 * densidad) / 2f) else 0.0
-                vm.aplicarFondoImportado(importado, cx, cy)
-            } catch (e: Aviso) {
-                vm.avisarError(e.message.orEmpty())
+                elegirFotoFondoContenido.launch("image/*")
             } catch (e: Exception) {
-                vm.avisarError("No se pudo cargar la foto: ${e.message}")
+                vm.avisarError("No se pudo abrir la galería: ${e.message ?: "sin selector disponible"}")
             }
         }
     }
-    val abrirSelectorFoto = {
-        elegirFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+    // Launchers de fotos de puntos a nivel de PantallaPlano para no perder resultados si el panel se cierra o rota.
+    fun procesarFotoPunto(uri: android.net.Uri?) {
+        val puntoId = vm.puntoFotoPendienteId
+        vm.puntoFotoPendienteId = null
+        if (uri == null || puntoId == null) return
+        vm.importarFotoDePuntoDesdeUri(puntoId, uri)
+    }
+
+    val elegirFotoPuntoVisual = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::procesarFotoPunto)
+    val elegirFotoPuntoContenido = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), ::procesarFotoPunto)
+    val sacarFotoPunto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { exito ->
+        val pendiente = vm.capturaCamaraPendiente
+        vm.capturaCamaraPendiente = null
+        if (pendiente == null) return@rememberLauncherForActivityResult
+        val (puntoId, archivoTemp, _) = pendiente
+        if (!exito) {
+            archivoTemp.delete()
+            return@rememberLauncherForActivityResult
+        }
+        vm.importarFotoDePuntoDesdeCamara(puntoId, archivoTemp)
+    }
+
+    val abrirCamaraPunto: (Long) -> Unit = { puntoId ->
+        try {
+            val (archivoTemp, uriTemp) = crearDestinoCamara(contexto)
+            vm.capturaCamaraPendiente = Triple(puntoId, archivoTemp, uriTemp)
+            sacarFotoPunto.launch(uriTemp)
+        } catch (e: Exception) {
+            vm.capturaCamaraPendiente = null
+            vm.avisarError("No se pudo abrir la cámara: ${e.message ?: "sin app de cámara"}")
+        }
+    }
+
+    val abrirGaleriaPunto: (Long) -> Unit = { puntoId ->
+        vm.puntoFotoPendienteId = puntoId
+        try {
+            if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(contexto)) {
+                elegirFotoPuntoVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } else {
+                elegirFotoPuntoContenido.launch("image/*")
+            }
+        } catch (_: Exception) {
+            try {
+                elegirFotoPuntoContenido.launch("image/*")
+            } catch (e: Exception) {
+                vm.puntoFotoPendienteId = null
+                vm.avisarError("No se pudo abrir la galería: ${e.message ?: "sin selector disponible"}")
+            }
+        }
     }
 
     LaunchedEffect(obra.fondo?.archivo, vm.versionFondo) {
@@ -677,6 +728,7 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 pasados = pasados,
                 circuitoResaltado = vm.circuitoResaltado,
                 fondoAtenuado = atenuarFondo,
+                mostrarCotas = vm.mostrarCotasPlano,
                 guiaTrazo = guiaTrazo,
                 tierraTrazo = tierraTrazo,
                 medidor = medidor,
@@ -685,7 +737,11 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
             dibujarCalibracion(vista, vm.calibracion, medidor, c)
         }
 
-        Column(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp)) {
+        val formaFlotante = RoundedCornerShape(12.dp)
+        Column(
+            Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(verticalAlignment = Alignment.Top) {
                 Row(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -704,29 +760,6 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                     Modifier.padding(start = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val formaFlotante = RoundedCornerShape(12.dp)
-                    val tieneFoto = obra.fondo != null
-                    val colorFoto = when {
-                        vm.panelFondoAbierto || vm.calibracion != null -> c.acento
-                        tieneFoto && vm.fondoVisible -> c.aviso
-                        else -> c.textoSuave
-                    }
-                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
-                        BotonIcono(
-                            Iconos.Capas,
-                            "Fondo transparente",
-                            vm::alternarFondoAtenuado,
-                            color = if (vm.fondoPlanoAtenuado) c.acento else c.textoSuave,
-                        )
-                    }
-                    Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
-                        BotonIcono(
-                            Iconos.Imagen,
-                            "Foto de fondo",
-                            { if (tieneFoto) vm.abrirPanelFondo() else abrirSelectorFoto() },
-                            color = colorFoto,
-                        )
-                    }
                     Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
                         BotonIcono(Iconos.Deshacer, "Deshacer", vm::deshacer, habilitado = vm.puedeDeshacer)
                     }
@@ -738,6 +771,42 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                             }
                         })
                     }
+                }
+            }
+            // Botones de visualización (distancias, transparencia y foto de fondo) en columna lateral derecha.
+            Column(
+                Modifier.align(Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val tieneFoto = obra.fondo != null
+                val colorFoto = when {
+                    vm.panelFondoAbierto || vm.calibracion != null -> c.acento
+                    tieneFoto && vm.fondoVisible -> c.aviso
+                    else -> c.textoSuave
+                }
+                Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
+                    BotonIcono(
+                        Iconos.Regla,
+                        "Ver distancias",
+                        vm::alternarCotasPlano,
+                        color = if (vm.mostrarCotasPlano) c.acento else c.textoSuave,
+                    )
+                }
+                Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
+                    BotonIcono(
+                        Iconos.Capas,
+                        "Fondo transparente",
+                        vm::alternarFondoAtenuado,
+                        color = if (vm.fondoPlanoAtenuado) c.acento else c.textoSuave,
+                    )
+                }
+                Box(Modifier.clip(formaFlotante).background(c.flotante).border(1.dp, c.borde, formaFlotante)) {
+                    BotonIcono(
+                        Iconos.Imagen,
+                        "Foto de fondo",
+                        { if (tieneFoto) vm.abrirPanelFondo() else abrirSelectorFoto() },
+                        color = colorFoto,
+                    )
                 }
             }
         }
@@ -773,7 +842,9 @@ fun PantallaPlano(vm: ElectroViewModel, obra: Obra) {
                 }
                 else -> when (val s = vm.seleccion) {
                     is Seleccion.DeAmbiente -> obra.ambiente(s.id)?.let { PanelAmbiente(vm, obra, it) }
-                    is Seleccion.DePunto -> obra.punto(s.id)?.let { PanelPunto(vm, obra, it) }
+                    is Seleccion.DePunto -> obra.punto(s.id)?.let {
+                        PanelPunto(vm, obra, it, abrirCamaraPunto, abrirGaleriaPunto)
+                    }
                     is Seleccion.DeTramo -> obra.tramo(s.id)?.let { PanelTramo(vm, obra, it) }
                     null -> Ayuda(vm, obra)
                 }
@@ -880,6 +951,7 @@ private fun DrawScope.dibujarPlano(
     pasados: Set<Long>,
     circuitoResaltado: Long?,
     fondoAtenuado: Boolean,
+    mostrarCotas: Boolean,
     guiaTrazo: PathEffect,
     tierraTrazo: PathEffect,
     medidor: TextMeasurer,
@@ -1189,36 +1261,59 @@ private fun DrawScope.dibujarPlano(
         }
     }
 
-    // Cotas en vivo a las paredes más cercanas cuando hay un punto seleccionado dentro de un ambiente.
-    if (seleccion is Seleccion.DePunto) {
-        val pSel = datos.puntosPorId[seleccion.id]
-        if (pSel != null) {
-            val px = puntoX(pSel)
-            val py = puntoY(pSel)
-            val amb = obra.ambienteEn(px, py)
-            if (amb != null) {
-                val pCentro = vista.aPantalla(px, py)
-                val dIzq = (px - amb.x).coerceAtLeast(0.0)
-                val dDer = (amb.x + amb.ancho - px).coerceAtLeast(0.0)
-                val xPared = if (dIzq <= dDer) amb.x else amb.x + amb.ancho
-                val dH = min(dIzq, dDer)
-                val pParedH = vista.aPantalla(xPared, py)
-                if (hypot(pCentro.x - pParedH.x, pCentro.y - pParedH.y) >= 14 * density) {
-                    drawLine(c.acento.copy(alpha = 0.75f), pCentro, pParedH, 1.3f * density, pathEffect = guiaTrazo)
-                    etiqueta(medidor, metros(dH), Offset((pCentro.x + pParedH.x) / 2f, pCentro.y - 11 * density), c, destacada = true)
-                }
+    // Cotas en vivo a las paredes más cercanas (para todos los puntos si «Ver distancias» está activo, o solo el elegido).
+    val puntoSeleccionadoId = (seleccion as? Seleccion.DePunto)?.id
+    fun dibujarCotasParedPunto(p: Punto, esSeleccionado: Boolean) {
+        val px = puntoX(p)
+        val py = puntoY(p)
+        val amb = obra.ambienteEn(px, py) ?: return
+        val pCentro = vista.aPantalla(px, py)
+        val alfaLinea = if (esSeleccionado) 0.78f else 0.45f
+        val grosorLinea = (if (esSeleccionado) 1.3f else 1.0f) * density
+        val minPx = (if (esSeleccionado) 14f else 22f) * density
 
-                val dArr = (py - amb.y).coerceAtLeast(0.0)
-                val dAba = (amb.y + amb.alto - py).coerceAtLeast(0.0)
-                val yPared = if (dArr <= dAba) amb.y else amb.y + amb.alto
-                val dV = min(dArr, dAba)
-                val pParedV = vista.aPantalla(px, yPared)
-                if (hypot(pCentro.x - pParedV.x, pCentro.y - pParedV.y) >= 14 * density) {
-                    drawLine(c.acento.copy(alpha = 0.75f), pCentro, pParedV, 1.3f * density, pathEffect = guiaTrazo)
-                    etiqueta(medidor, metros(dV), Offset(pCentro.x + 12 * density, (pCentro.y + pParedV.y) / 2f), c, alinearIzquierda = true, destacada = true)
-                }
-            }
+        val dIzq = (px - amb.x).coerceAtLeast(0.0)
+        val dDer = (amb.x + amb.ancho - px).coerceAtLeast(0.0)
+        val xPared = if (dIzq <= dDer) amb.x else amb.x + amb.ancho
+        val dH = min(dIzq, dDer)
+        val pParedH = vista.aPantalla(xPared, py)
+        if (hypot(pCentro.x - pParedH.x, pCentro.y - pParedH.y) >= minPx) {
+            drawLine(c.acento.copy(alpha = alfaLinea), pCentro, pParedH, grosorLinea, pathEffect = guiaTrazo)
+            etiqueta(
+                medidor,
+                metros(dH),
+                Offset((pCentro.x + pParedH.x) / 2f, pCentro.y - 10 * density),
+                c,
+                destacada = esSeleccionado,
+                compacta = !esSeleccionado,
+            )
         }
+
+        val dArr = (py - amb.y).coerceAtLeast(0.0)
+        val dAba = (amb.y + amb.alto - py).coerceAtLeast(0.0)
+        val yPared = if (dArr <= dAba) amb.y else amb.y + amb.alto
+        val dV = min(dArr, dAba)
+        val pParedV = vista.aPantalla(px, yPared)
+        if (hypot(pCentro.x - pParedV.x, pCentro.y - pParedV.y) >= minPx) {
+            drawLine(c.acento.copy(alpha = alfaLinea), pCentro, pParedV, grosorLinea, pathEffect = guiaTrazo)
+            etiqueta(
+                medidor,
+                metros(dV),
+                Offset(pCentro.x + 10 * density, (pCentro.y + pParedV.y) / 2f),
+                c,
+                alinearIzquierda = true,
+                destacada = esSeleccionado,
+                compacta = !esSeleccionado,
+            )
+        }
+    }
+    if (mostrarCotas) {
+        for (p in obra.puntos) {
+            if (p.id != puntoSeleccionadoId) dibujarCotasParedPunto(p, esSeleccionado = false)
+        }
+    }
+    if (puntoSeleccionadoId != null) {
+        datos.puntosPorId[puntoSeleccionadoId]?.let { dibujarCotasParedPunto(it, esSeleccionado = true) }
     }
 
     val origenCableId = (modo as? Modo.Cablear)?.desdePuntoId
@@ -1252,10 +1347,29 @@ private fun DrawScope.dibujarPlano(
             drawCircle(c.planoFondo.copy(alpha = alfa), 3.6f * density, posMarca)
             drawCircle(c.marcaManual.copy(alpha = alfa), 2.3f * density, posMarca)
         }
+        // Nombre del punto (ej. «Luz 1») y altura desde el piso (si las cotas globales están activas o el punto está elegido).
+        val nombreLimpio = original.nota.trim().let { if (it.length > 16) it.take(15).trimEnd() + "…" else it }
+        val alturaTexto = original.alturaPiso?.takeIf { mostrarCotas || elegido }?.let { "h ${metros(it).removeSuffix(" m")}m" }
+        val pie = when {
+            nombreLimpio.isNotEmpty() && alturaTexto != null -> "$nombreLimpio · $alturaTexto"
+            nombreLimpio.isNotEmpty() -> nombreLimpio
+            alturaTexto != null -> alturaTexto
+            else -> ""
+        }
+        if (pie.isNotEmpty() && (elegido || mostrarCotas || vista.escala >= 18 * density) && !puntoAtenuado) {
+            etiqueta(
+                medidor,
+                pie,
+                Offset(centro.x, centro.y + radio + 11 * density),
+                c,
+                destacada = elegido,
+                compacta = !elegido,
+            )
+        }
     }
 }
 
-/** Un cartelito con una medida sobre el plano. */
+/** Un cartelito con una medida o etiqueta sobre el plano. */
 private fun DrawScope.etiqueta(
     medidor: TextMeasurer,
     texto: String,
@@ -1263,20 +1377,28 @@ private fun DrawScope.etiqueta(
     c: Colores,
     alinearIzquierda: Boolean = false,
     destacada: Boolean = false,
+    compacta: Boolean = false,
 ) {
-    val t = medidor.measure(texto, TextStyle(color = if (destacada) c.acento else c.texto, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
-    val pad = 4 * density
+    val t = medidor.measure(
+        texto,
+        TextStyle(
+            color = if (destacada) c.acento else c.texto,
+            fontSize = if (compacta) 9.5.sp else 11.sp,
+            fontWeight = if (compacta) FontWeight.Medium else FontWeight.SemiBold,
+        ),
+    )
+    val pad = (if (compacta) 3f else 4f) * density
     val ancho = t.size.width + 2 * pad
     val alto = t.size.height.toFloat()
     val izquierda = if (alinearIzquierda) en.x else en.x - ancho / 2
-    val esquina = CornerRadius(6 * density)
-    drawRoundRect(c.etiquetaFondo, Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina)
+    val esquina = CornerRadius((if (compacta) 4.5f else 6f) * density)
+    drawRoundRect(c.etiquetaFondo.copy(alpha = if (compacta) 0.90f else 1f), Offset(izquierda, en.y - alto / 2), Size(ancho, alto), esquina)
     drawRoundRect(
         if (destacada) c.acento else c.borde,
         Offset(izquierda, en.y - alto / 2),
         Size(ancho, alto),
         esquina,
-        style = Stroke((if (destacada) 1.4f else 1f) * density),
+        style = Stroke((if (destacada) 1.4f else 0.9f) * density),
     )
     drawText(t, topLeft = Offset(izquierda + pad, en.y - alto / 2))
 }
@@ -1349,35 +1471,64 @@ private fun Herramienta(nombre: String, activa: Boolean, alTocar: () -> Unit, ic
 private fun Ayuda(vm: ElectroViewModel, obra: Obra) {
     val c = colores
     val modo = vm.modo
+    val tipoPoner = (modo as? Modo.Poner)?.let { vm.libro.tipo(it.tipo) }
+    val proximoAuto = remember(obra, tipoPoner) { tipoPoner?.let { obra.siguienteNombrePunto(it) } }
     val texto = when {
         modo is Modo.Cablear -> {
             val desdeId = modo.desdePuntoId
             if (desdeId == null) {
                 "Tocá el primer punto (caja) donde empieza el cableado."
             } else {
-                val origen = obra.punto(desdeId)?.let { vm.libro.tipo(it.tipo)?.nombre } ?: "punto"
+                val origen = obra.punto(desdeId)?.let { p -> p.nota.ifBlank { vm.libro.tipo(p.tipo)?.nombre } } ?: "punto"
                 "Desde $origen: tocá el segundo punto para conectar el cable y ver la distancia."
             }
         }
-        modo is Modo.Poner -> {
-            val t = vm.libro.tipo(modo.tipo)
-            "Tocá el plano para poner: ${t?.nombre ?: "?"}. Tocá «Elegir» cuando termines."
+        tipoPoner != null -> {
+            if (vm.autonumerarPuntos && proximoAuto != null) {
+                "Tocá el plano para poner «$proximoAuto». Tocá «Elegir» al terminar."
+            } else {
+                "Tocá el plano para poner: ${tipoPoner.nombre}. Tocá «Elegir» cuando termines."
+            }
         }
         obra.ambientes.isEmpty() -> "Tocá «Ambiente» para dibujar el primer rectángulo. Con dos dedos acercás y alejás."
         else -> "Tocá un ambiente, punto o cable para cambiarlo. Usá «Cable» para unir cajas con colores."
     }
     val forma = RoundedCornerShape(12.dp)
-    Text(
-        texto,
+    Row(
         Modifier
+            .fillMaxWidth()
             .clip(forma)
             .background(c.flotante)
             .border(1.dp, c.borde, forma)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        color = c.gris,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            texto,
+            Modifier.weight(1f),
+            color = c.gris,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        )
+        if (tipoPoner != null) {
+            val activa = vm.autonumerarPuntos
+            Text(
+                if (activa) "Numerar: Sí" else "Numerar: No",
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (activa) c.acento else c.superficie)
+                    .border(1.dp, if (activa) c.acento else c.bordeFuerte, CircleShape)
+                    .clickable(onClick = vm::alternarAutonumerar)
+                    .testTag("toggle-autonumerar")
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                color = if (activa) c.sobreAcento else c.textoSuave,
+                fontSize = 11.sp,
+                fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /** Un panel de abajo que no tapa todo el plano. */
@@ -1551,73 +1702,56 @@ private fun PanelAmbiente(vm: ElectroViewModel, obra: Obra, a: Ambiente) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
+private fun PanelPunto(
+    vm: ElectroViewModel,
+    obra: Obra,
+    p: Punto,
+    alSacarFoto: (Long) -> Unit,
+    alElegirGaleria: (Long) -> Unit,
+) {
     val c = colores
-    val contexto = LocalContext.current
-    val ambito = rememberCoroutineScope()
     val tipo = vm.libro.tipo(p.tipo)
     var nota by remember(p.id, p.nota) { mutableStateOf(p.nota) }
     val alturaInicial = remember(p.id, p.alturaPiso) { p.alturaPiso?.let(::numero).orEmpty() }
     var alturaTexto by remember(p.id, p.alturaPiso) { mutableStateOf(alturaInicial) }
     val cotas = remember(obra, p) { obra.cotasDePunto(p) }
+    val sugerido = remember(obra, tipo) { tipo?.let { obra.siguienteNombrePunto(it) } }
     val ambiente = cotas.ambiente
     val b = Borrable(Borrable.Tipo.Punto, p.id)
-
-    val sacarFoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { exito ->
-        val pendiente = vm.capturaCamaraPendiente
-        vm.capturaCamaraPendiente = null
-        if (pendiente == null) return@rememberLauncherForActivityResult
-        val (puntoId, archivoTemp, uriTemp) = pendiente
-        if (!exito) {
-            archivoTemp.delete()
-            return@rememberLauncherForActivityResult
-        }
-        val nombre = vm.siguienteNombreFoto(puntoId) ?: run {
-            archivoTemp.delete()
-            return@rememberLauncherForActivityResult
-        }
-        ambito.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    try {
-                        importarFotoPunto(contexto, uriTemp, nombre)
-                    } finally {
-                        archivoTemp.delete()
-                    }
-                }
-                vm.agregarFotoPunto(puntoId, nombre)
-            } catch (e: Aviso) {
-                vm.avisarError(e.message.orEmpty())
-            } catch (e: Exception) {
-                vm.avisarError("No se pudo guardar la foto: ${e.message}")
-            }
-        }
-    }
-
-    val elegirDeGaleria = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val nombre = vm.siguienteNombreFoto(p.id) ?: return@rememberLauncherForActivityResult
-        ambito.launch {
-            try {
-                withContext(Dispatchers.IO) { importarFotoPunto(contexto, uri, nombre) }
-                vm.agregarFotoPunto(p.id, nombre)
-            } catch (e: Aviso) {
-                vm.avisarError(e.message.orEmpty())
-            } catch (e: Exception) {
-                vm.avisarError("No se pudo guardar la foto: ${e.message}")
-            }
-        }
-    }
 
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (tipo != null) Marca(tipo.letra, color(tipo.color), 26)
             Column(Modifier.weight(1f)) {
-                Titulo(tipo?.nombre ?: "Punto")
+                Titulo(p.nota.ifBlank { tipo?.nombre ?: "Punto" })
                 Nota((ambiente?.nombre ?: "Fuera de los ambientes") + " · arrastralo para moverlo")
             }
             BotonIcono(Iconos.Cerrar, "Cerrar", { vm.elegir(null) })
         }
+
+        // Nombre visible en el plano (ej. «Luz 1», «Heladera») con atajo de numeración en un toque.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Campo(
+                nota,
+                { nota = it },
+                "Nombre en plano (ej: ${sugerido ?: "Luz 1"}, Heladera…)",
+                "punto-nota",
+                Modifier.weight(1f),
+                alTerminar = { vm.cambiarPunto(p.id, nota = nota) },
+            )
+            when {
+                nota != p.nota -> BotonPrincipal("Guardar", { vm.cambiarPunto(p.id, nota = nota) })
+                p.nota.isBlank() && sugerido != null -> Boton(
+                    "+ $sugerido",
+                    {
+                        nota = sugerido
+                        vm.cambiarPunto(p.id, nota = sugerido)
+                    },
+                    color = c.acento,
+                )
+            }
+        }
+
         Opciones(vm.libro.tipos.map { Opcion(it.id, it.nombre, color(it.color)) }, p.tipo, "punto-tipo", enUnaLinea = true) {
             vm.cambiarPunto(p.id, tipo = it)
         }
@@ -1633,25 +1767,8 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Boton("Cable", { vm.iniciarCableDesde(p.id) }, icono = Iconos.Cable)
-            Boton(
-                "Sacar foto",
-                {
-                    try {
-                        val (archivoTemp, uriTemp) = crearDestinoCamara(contexto)
-                        vm.capturaCamaraPendiente = Triple(p.id, archivoTemp, uriTemp)
-                        sacarFoto.launch(uriTemp)
-                    } catch (e: Exception) {
-                        vm.capturaCamaraPendiente = null
-                        vm.avisarError("No se pudo abrir la cámara: ${e.message}")
-                    }
-                },
-                icono = Iconos.Camara,
-            )
-            Boton(
-                "Galería",
-                { elegirDeGaleria.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                icono = Iconos.Imagen,
-            )
+            Boton("Sacar foto", { alSacarFoto(p.id) }, icono = Iconos.Camara)
+            Boton("Galería", { alElegirGaleria(p.id) }, icono = Iconos.Imagen)
         }
 
         // Cotas automáticas a paredes/esquina/puerta, altura desde el piso/techo y cajas conectadas.
@@ -1767,19 +1884,22 @@ private fun PanelPunto(vm: ElectroViewModel, obra: Obra, p: Punto) {
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Campo(
-                nota, { nota = it }, "Nota: heladera, aire…", "punto-nota", Modifier.weight(1f),
-                alTerminar = { vm.cambiarPunto(p.id, nota = nota) },
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Nota(
+                when {
+                    vm.aConfirmar == b && p.fotos.isNotEmpty() ->
+                        "Se borra el punto con sus ${p.fotos.size} ${if (p.fotos.size == 1) "foto" else "fotos"}. No se puede deshacer."
+                    vm.aConfirmar == b -> "Tocá de nuevo para borrar este punto."
+                    else -> tipo?.nombre ?: "Punto"
+                },
+                Modifier.weight(1f),
+                color = if (vm.aConfirmar == b) c.error else c.gris,
             )
-            if (nota != p.nota) {
-                BotonPrincipal("Guardar", { vm.cambiarPunto(p.id, nota = nota) })
-            } else {
-                BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
-            }
-        }
-        if (vm.aConfirmar == b && p.fotos.isNotEmpty()) {
-            Nota("Se borra el punto con sus ${p.fotos.size} ${if (p.fotos.size == 1) "foto" else "fotos"}. No se puede deshacer.", color = c.error)
+            BotonBorrar(vm.aConfirmar == b, { vm.aConfirmar = b }, { vm.borrar(b) })
         }
     }
 }

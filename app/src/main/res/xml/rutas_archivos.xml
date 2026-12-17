@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="exportados" path="exportados/" />
     <cache-path name="camara" path="camara/" />
+    <cache-path name="actualizaciones" path="actualizaciones/" />
 </paths>

@@ -66,6 +66,7 @@ fun Pagina(contenido: LazyListScope.() -> Unit) {
 @Composable
 fun App(vm: ElectroViewModel) {
     BackHandler(enabled = vm.fotoAbierta != null || vm.pantalla != Pantalla.Obras || vm.formObra.abierto) { vm.volver() }
+    LaunchedEffect(Unit) { vm.buscarActualizacion(silenciosa = true) }
 
     val c = colores
     Surface(

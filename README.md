@@ -26,21 +26,23 @@
    enganchan automáticamente a los bordes de otros ambientes). Con el lápiz le ponés nombre, medidas
    exactas y **altura de techo** (opcional), podés sumar **puertas** en cualquiera de sus paredes, y
    con **Duplicar** lo copiás con sus puntos, puertas y cables al lado. Con dos dedos acercás y
-   alejás. Arriba a la derecha tenés **Fondo transparente** (atenúa los ambientes para resaltar el
-   cableado), **Foto de fondo** (para calcar un plano en papel calibrando escala con dos puntos y
-   opacidad), **Deshacer** (hasta los últimos 30 cambios) y **Encuadrar**.
+   alejás. Arriba a la derecha tenés **Ver distancias** (prende o apaga a la vez las cotas a paredes
+   y alturas desde el piso de todos los puntos del plano), **Fondo transparente** (atenúa los
+   ambientes para resaltar el cableado), **Foto de fondo** (para calcar un plano en papel calibrando
+   escala con dos puntos y opacidad), **Deshacer** (hasta los últimos 30 cambios) y **Encuadrar**.
 3. **Circuito de cada ambiente:** tocá el ambiente y elegí el circuito. Los puntos que pongas
    adentro van a ese circuito.
-4. **Puntos, cableado y cotas:** elegí un tipo en la barra de abajo (térmica, luz, toma, llave…) y
-   tocá el plano para ir poniéndolos. Al tocar un punto ves en vivo sus **cotas automáticas**
-   (distancia a las paredes más cercanas, a la esquina y a la puerta), podés cargar su **altura
-   desde el piso** (con atajos rápidos `0,3 m`, `1,1 m`, `2,1 m`, calculando sola la distancia al
-   techo), dejarle una nota y sacarle o adjuntar fotos. Con la herramienta **Cable** unís dos cajas
-   y elegís los **colores reales de conductores** (negro, verde/amarillo tierra, azul, rojo, blanco,
-   violeta, amarillo y marrón). Al tocar un cable podés doblarlo para seguir las paredes (atajos
-   **Recto**, **En L 1**, **En L 2**, **+ Quiebre**, o arrastrando los puntos azules y el `+` del
-   tramo con enganche magnético a paredes y ángulos de 90°); la distancia se recalcula sola a lo
-   largo del recorrido o podés cargarla a mano.
+4. **Puntos, nombres, cableado y cotas:** elegí un tipo en la barra de abajo (térmica, luz, toma,
+   llave…) y tocá el plano para ir poniéndolos (podés activar **Numerar: Sí** para que se numeren
+   solos como `Luz 1`, `Luz 2`…). Al tocar un punto podés ponerle un **nombre visible en el plano y
+   en el PDF** (con atajo `+ Luz 1`), ver sus **cotas automáticas** (distancia a las paredes más
+   cercanas, a la esquina y a la puerta), cargar su **altura desde el piso** (con atajos rápidos
+   `0,3 m`, `1,1 m`, `2,1 m`, calculando sola la distancia al techo) y sacarle o adjuntar fotos. Con
+   la herramienta **Cable** unís dos cajas y elegís los **colores reales de conductores** (negro,
+   verde/amarillo tierra, azul, rojo, blanco, violeta, amarillo y marrón). Al tocar un cable podés
+   doblarlo para seguir las paredes (atajos **Recto**, **En L 1**, **En L 2**, **+ Quiebre**, o
+   arrastrando los puntos azules y el `+` del tramo con enganche magnético a paredes y ángulos de
+   90°); la distancia se recalcula sola a lo largo del recorrido o podés cargarla a mano.
 5. **Circuitos:** cuántas bocas lleva cada uno contra su límite, en verde, ámbar (lleno) o rojo
    (se pasó). Podés elegir el **tipo de circuito** (**Luces**, **Tomas**, **Especial** o sin tipo),
    que sugiere límite de bocas y amperaje de la térmica (todo editable), y asignarlo a un disyuntor.
@@ -63,7 +65,9 @@
    resumen en texto** lo manda como texto por WhatsApp o donde quieras.
 8. **Ajustes:** elegís el tema de la app (**Automático**, **Oscuro** o **Claro**, ideal al sol en
    obra), editás los tipos de punto junto con los **materiales que lleva cada punto**, cargás los
-   **precios** (valor por día de trabajo y precio de cada material) y hacés copias de seguridad.
+   **precios** (valor por día de trabajo y precio de cada material), hacés copias de seguridad y
+   podés **buscar e instalar actualizaciones** directo desde GitHub Releases (tus obras siguen
+   100 % en el celular; solo usa internet si buscás actualizaciones).
 
 ### Cómo cuenta
 

@@ -425,11 +425,13 @@ private class EscritorPdf(
             }
         }
 
-        // Puntos con su color y letra.
+        // Puntos con su color, letra y nombre visible (ej. «Luz 1»).
         val pasados = estadosCircuitos.filter { it.pasado }.map { it.circuito.id }.toSet()
         val radio = 8.2f
         val pLetraUna = paintTextoPdf(7.8f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
         val pLetraDos = paintTextoPdf(6.6f, 0xFF0A0A0A.toInt(), negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val pEtiquetaPunto = paintTextoPdf(6.2f, COLOR_TEXTO, negrita = true).apply { textAlign = Paint.Align.CENTER }
+        val fmEtPunto = pEtiquetaPunto.fontMetrics
 
         for (p in obra.puntos) {
             val tipo = tiposPorId[p.tipo] ?: continue
@@ -461,6 +463,20 @@ private class EscritorPdf(
                 c.drawCircle(mx, my, 2.3f, pRelleno)
                 pRelleno.color = AColor.WHITE
                 c.drawCircle(mx, my, 1.2f, pRelleno)
+            }
+
+            // Nombre/etiqueta debajo del punto (ej. «Luz 1», «Heladera»).
+            val nombreCorto = p.nota.trim().let { if (it.length > 14) it.take(13).trimEnd() + "…" else it }
+            if (nombreCorto.isNotEmpty()) {
+                val etY = cy + radio + 6.5f
+                val tw = pEtiquetaPunto.measureText(nombreCorto)
+                val pill = RectF(cx - tw / 2f - 2.4f, etY - 4.4f, cx + tw / 2f + 2.4f, etY + 4.4f)
+                pRelleno.color = 0xEBFFFFFF.toInt()
+                c.drawRoundRect(pill, 2.2f, 2.2f, pRelleno)
+                pTrazo.color = COLOR_BORDE
+                pTrazo.strokeWidth = 0.5f
+                c.drawRoundRect(pill, 2.2f, 2.2f, pTrazo)
+                c.drawText(nombreCorto, cx, etY - (fmEtPunto.ascent + fmEtPunto.descent) / 2f, pEtiquetaPunto)
             }
         }
 
